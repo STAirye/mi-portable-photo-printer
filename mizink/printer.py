@@ -25,8 +25,8 @@ class PrinterError(RuntimeError):
 
 # print_job errors arrive before any image bytes are sent; the printer refuses the job.
 _PRINT_JOB_HINTS = {
-    ERR_NOT_READY: "printer not ready: check paper, cover, battery/power, "
-                   "or wait for the current job",
+    ERR_NOT_READY: "printer not ready: check paper, cover, battery/power, wait "
+                   "for the current job, or let it cool after many prints",
     ERR_BUSY: "printer busy",
 }
 
