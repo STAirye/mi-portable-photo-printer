@@ -45,20 +45,30 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             config.resolve_address(None)
 
-    def test_malformed_config_treated_as_missing(self):
+    def test_malformed_config_raises_invalid_error(self):
         self._set_config("{not json")
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit) as ctx:
             config.resolve_address(None)
+        self.assertIn("invalid config", str(ctx.exception))
 
-    def test_bom_config_treated_as_missing(self):
+    def test_bom_config_is_parsed(self):
+        # A UTF-8 BOM (Notepad) must not make the config look missing (F-12).
         self._set_config("\ufeff" + json.dumps({"address": "AA:BB:CC:DD:EE:FF"}))
-        with self.assertRaises(SystemExit):
-            config.resolve_address(None)
+        self.assertEqual(config.resolve_address(None), "AA:BB:CC:DD:EE:FF")
 
-    def test_list_config_does_not_crash(self):
+    def test_list_config_raises_invalid_error(self):
         self._set_config("[]")
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit) as ctx:
             config.resolve_address(None)
+        message = str(ctx.exception)
+        self.assertIn("invalid config", message)
+        self.assertIn("list", message)
+
+    def test_null_config_raises_invalid_error(self):
+        self._set_config("null")
+        with self.assertRaises(SystemExit) as ctx:
+            config.resolve_address(None)
+        self.assertIn("invalid config", str(ctx.exception))
 
     def test_token_precedence_cli_over_file(self):
         self._set_config(json.dumps({"token": "FF" * 12}))

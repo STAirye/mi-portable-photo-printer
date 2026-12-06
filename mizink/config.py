@@ -30,13 +30,21 @@ def _config_path() -> Path:
 
 def _load_file() -> dict:
     p = _config_path()
-    if p.is_file():
-        try:
-            data = json.loads(p.read_text())
-            return data if isinstance(data, dict) else {}
-        except ValueError:
-            return {}
-    return {}
+    if not p.is_file():
+        return {}
+    try:
+        # utf-8-sig strips a UTF-8 BOM (Notepad) and pins UTF-8, never the locale
+        # encoding. A broken config must be loud, not silently treated as missing:
+        # "no key material" would send the user to GET_KEY.md when the real
+        # problem is a typo or an encoding/BOM issue (F-12).
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (ValueError, OSError) as e:
+        raise SystemExit(f"invalid config at {p}: {e}") from e
+    if not isinstance(data, dict):
+        raise SystemExit(
+            f"invalid config at {p}: expected a JSON object, got {type(data).__name__}"
+        )
+    return data
 
 
 def resolve_address(cli_address: str | None = None) -> str:
