@@ -47,6 +47,26 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(decoded.mode, "RGB")
         self.assertEqual(decoded.size, (PRINT_W, PRINT_H))
 
+    def test_transparent_rgba_becomes_background(self):
+        # A fully transparent image must composite onto the background (white),
+        # not print black (F-22).
+        src = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+        decoded = _decode(prepare(src, fit="cover"))
+        self.assertEqual(decoded.getpixel((PRINT_W // 2, PRINT_H // 2)), (255, 255, 255))
+
+    def test_transparent_la_becomes_background(self):
+        src = Image.new("LA", (100, 100), (0, 0))  # black + transparent
+        decoded = _decode(prepare(src, fit="cover"))
+        self.assertEqual(decoded.getpixel((PRINT_W // 2, PRINT_H // 2)), (255, 255, 255))
+
+    def test_transparent_palette_becomes_background(self):
+        src = Image.new("P", (100, 100))
+        src.putpalette([0, 0, 0] + [255, 255, 255] * 255)
+        src.info["transparency"] = 0  # palette entry 0 is transparent
+        src.paste(0, (0, 0, 100, 100))
+        decoded = _decode(prepare(src, fit="cover"))
+        self.assertEqual(decoded.getpixel((PRINT_W // 2, PRINT_H // 2)), (255, 255, 255))
+
     def test_applies_exif_orientation(self):
         src = Image.new("RGB", (100, 200), (255, 0, 0))
         exif = Image.Exif()

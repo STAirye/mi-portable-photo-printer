@@ -24,7 +24,11 @@ def prepare(source, fit: str = "cover", background=(255, 255, 255), quality: int
         im = Image.open(io.BytesIO(bytes(source)))
     else:
         im = Image.open(source)
-    im = ImageOps.exif_transpose(im).convert("RGB")
+    # Composite transparent pixels onto `background` before dropping the alpha
+    # channel, so transparent areas print as the background (white), not black (F-22).
+    im = ImageOps.exif_transpose(im).convert("RGBA")
+    bg = Image.new("RGBA", im.size, (*background, 255))
+    im = Image.alpha_composite(bg, im).convert("RGB")
 
     if fit == "cover":
         out = ImageOps.fit(im, (PRINT_W, PRINT_H), method=Image.LANCZOS, centering=(0.5, 0.5))
