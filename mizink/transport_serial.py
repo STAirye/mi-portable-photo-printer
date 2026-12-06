@@ -141,6 +141,13 @@ class Connection:
 
     @property
     def is_open(self) -> bool:
+        """Best-effort link state.
+
+        A dead RFCOMM link is reported by the next read/write (`_lost`); Windows keeps
+        the COM handle "open" after the printer silently drops an idle link, so the
+        protocol layer's request timeout is the real detector. Keep pings below the
+        printer's ~15 s idle window.
+        """
         return self._ser is not None and self._ser.is_open and not self._lost
 
     # -- io --------------------------------------------------------------
