@@ -97,27 +97,40 @@ class Connection:
     def open(self, timeout: float = 25.0) -> "Connection":
         """Open the serial port.
 
-        ``timeout`` is accepted for parity with the macOS transport and is unused:
-        opening a serial port is immediate, while a missing printer is reported by the
+        A freshly-paired printer can take a moment to register its outgoing COM
+        port, so discovery is retried until ``timeout`` elapses (F-17). Opening
+        the port itself is immediate; a missing/busy printer is reported by the
         request timeout above this layer.
         """
-        port = self.port or find_spp_port(self.address)
-        try:
-            self._ser = serial.Serial(
-                port,
-                baudrate=DEFAULT_BAUD,
-                timeout=READ_TIMEOUT,
-                write_timeout=WRITE_TIMEOUT,
-            )
-        except (serial.SerialException, OSError) as e:
-            self._ser = None
-            raise ConnectionError(
-                f"could not open {port}: {e}\n"
-                "  - Close other apps using the port (another mizink GUI/CLI, Bluetooth\n"
-                "    file transfer, terminals).\n"
-                "  - If the printer is off or unreachable, turn it on and retry.\n"
-                "  - If it keeps failing, unpair and re-pair the printer."
-            ) from e
+        end = time.monotonic() + timeout
+        port = self.port
+        while True:
+            try:
+                port = port or find_spp_port(self.address)
+            except ConnectionError:
+                # No matching COM port yet (e.g. right after pairing); keep
+                # looking until the deadline, then report the actionable error.
+                if time.monotonic() >= end:
+                    raise
+                time.sleep(0.5)
+                continue
+            try:
+                self._ser = serial.Serial(
+                    port,
+                    baudrate=DEFAULT_BAUD,
+                    timeout=READ_TIMEOUT,
+                    write_timeout=WRITE_TIMEOUT,
+                )
+                break
+            except (serial.SerialException, OSError) as e:
+                self._ser = None
+                raise ConnectionError(
+                    f"could not open {port}: {e}\n"
+                    "  - Close other apps using the port (another mizink GUI/CLI, Bluetooth\n"
+                    "    file transfer, terminals).\n"
+                    "  - If the printer is off or unreachable, turn it on and retry.\n"
+                    "  - If it keeps failing, unpair and re-pair the printer."
+                ) from e
         self._lost = False
         self._rx.clear()
         if self.verbose:

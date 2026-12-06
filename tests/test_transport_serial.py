@@ -212,7 +212,6 @@ class ConnectionTests(unittest.TestCase):
 
         conn.write(b"\x7ehello\x7e")
         self.assertEqual(fake.writes, [b"\x7ehello\x7e"])
-
         fake.feed(b"abc")
         self.assertEqual(conn.read_available(), b"abc")
         self.assertEqual(conn.read_available(), b"")
@@ -272,6 +271,35 @@ class ConnectionTests(unittest.TestCase):
             conn.pump(0.05)
             elapsed = time.monotonic() - start
         self.assertLess(elapsed, 0.25)
+
+    def test_open_retries_discovery_until_port_appears(self):
+        # F-17: the printer's COM port can appear a moment after pairing; open()
+        # must retry discovery instead of failing on the first miss.
+        calls = []
+
+        def discover(address):
+            calls.append(address)
+            if len(calls) < 3:
+                raise ConnectionError("no port yet")
+            return "COM_TEST"
+
+        with mock.patch.object(ts, "find_spp_port", side_effect=discover), \
+             mock.patch.object(ts.time, "sleep", return_value=None):
+            conn = ts.Connection("AA:BB:CC:DD:EE:FF")
+            conn.open(timeout=5.0)
+        self.assertTrue(conn.is_open)
+        self.assertEqual(len(calls), 3)
+
+    def test_open_raises_after_discovery_deadline(self):
+        clock = [0.0]
+        with mock.patch.object(ts, "find_spp_port",
+                               side_effect=ConnectionError("no port yet")), \
+             mock.patch.object(ts.time, "sleep",
+                               side_effect=lambda s: clock.__setitem__(0, clock[0] + s)), \
+             mock.patch.object(ts.time, "monotonic", side_effect=lambda: clock[0]):
+            conn = ts.Connection("AA:BB:CC:DD:EE:FF")
+            with self.assertRaises(ConnectionError):
+                conn.open(timeout=1.0)
 
 
 @_SKIP
