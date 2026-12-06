@@ -53,6 +53,8 @@ pip install ".[macos]"
 
 ## Windows GUI
 
+![Windows GUI](docs/gui-windows.png)
+
 The fork ships a local **customtkinter** GUI for picking photos, previewing them and printing:
 
 ```powershell
