@@ -27,11 +27,17 @@ def _open(a) -> Printer:
                    port=resolve_port(a.port))
 
 
+def _battery_pct(status: dict):
+    """`battery` is a status code on some firmware; `battery_pct` is the percentage."""
+    value = status.get("battery_pct")
+    return value if value is not None else status.get("battery")
+
+
 def cmd_status(a):
     with _open(a) as p:
         st = p.status()
         print(f"category   : {st.get('category')} / {st.get('sub_category')}")
-        print(f"battery    : {st.get('battery')}%")
+        print(f"battery    : {_battery_pct(st)}%")
         print(f"error      : {st.get('error')}")
 
 
@@ -48,7 +54,7 @@ def cmd_print(a):
         sys.exit("--no-wait only applies to a single image (the printer prints one job at a time)")
     with _open(a) as p:
         st = p.status()
-        print(f"printer: {st.get('category')}/{st.get('sub_category')}, battery {st.get('battery')}%")
+        print(f"printer: {st.get('category')}/{st.get('sub_category')}, battery {_battery_pct(st)}%")
 
         def prog(i, n):
             if i % 40 == 0 or i == n:
@@ -91,10 +97,11 @@ def cmd_keepalive(a):
                 while p.conn.is_open and not paused():
                     p.rpc("retime", [])          # reset the ~10-min idle auto-off timer
                     st = p.status()
-                    if st.get("battery") != last:
-                        last = st.get("battery")
+                    pct = _battery_pct(st)
+                    if pct != last:
+                        last = pct
                         print(time.strftime('%H:%M:%S'), st.get("category"),
-                              st.get("battery"), "%", flush=True)
+                              pct, "%", flush=True)
                     end = time.time() + a.interval
                     while time.time() < end and not paused():
                         p.conn.pump(0.2)
