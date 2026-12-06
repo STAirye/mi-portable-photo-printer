@@ -114,7 +114,9 @@ class Connection:
             self._ser = None
             raise ConnectionError(
                 f"could not open {port}: {e}\n"
-                "  - Close other apps using the port (Bluetooth file transfer, terminals).\n"
+                "  - Close other apps using the port (another mizink GUI/CLI, Bluetooth\n"
+                "    file transfer, terminals).\n"
+                "  - If the printer is off or unreachable, turn it on and retry.\n"
                 "  - If it keeps failing, unpair and re-pair the printer."
             ) from e
         self._lost = False
