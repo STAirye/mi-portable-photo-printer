@@ -32,8 +32,10 @@ APP = "mizink"
 
 # Same palette as autoREM 2.0 (gui/widgets.py): muted text, a slightly darker
 # box than the page, and amber for warnings.
-COLOR_AVISO = ("#a05a00", "#F0C070")
-COLOR_ATENUADO = ("#888888", "#aaaaaa")
+# Light-mode contrast on gray81/gray20: #4d4d4d and #7a4300 clear WCAG AA
+# (the old #888888 on gray81 was too faint in the About page).
+COLOR_AVISO = ("#7a4300", "#F0C070")
+COLOR_ATENUADO = ("#4d4d4d", "#b0b0b0")
 COLOR_CAJA = ("gray81", "gray20")
 COLOR_TEXTO_TRANSPARENTE = ("gray10", "#DCE4EE")
 COLOR_ERROR = ("#8C1D18", "#F2B8B4")
@@ -349,12 +351,13 @@ class App(ctk.CTk):
             self.banner_fotos, "", text_color=COLOR_AVISO
         )
         self.lbl_banner.pack(side="left", fill="x", expand=True, padx=8, pady=6)
-        ctk.CTkButton(
+        self.btn_banner = ctk.CTkButton(
             self.banner_fotos,
             text="Ajustar",
-            width=90,
+            width=110,
             command=self._ajustar_fotos_sobrantes,
-        ).pack(side="right", padx=8, pady=6)
+        )
+        self.btn_banner.pack(side="right", padx=8, pady=6)
         self.banner_fotos.pack_forget()
 
         cuerpo = ctk.CTkFrame(frame, fg_color="transparent")
@@ -813,18 +816,34 @@ class App(ctk.CTk):
         else:
             mostrar = necesarias > self.paper_remaining
             if mostrar:
-                detalle = (
-                    f" ({len(self.lista.fotos)} fotos × {copias} copias)"
-                    if copias > 1
-                    else ""
-                )
-                self.lbl_banner.configure(
-                    text=(
-                        f"Las fotos cargadas necesitan {necesarias} hojas{detalle} "
-                        f"y quedan {self.paper_remaining}. "
-                        "¿Querés ajustar las fotos cargadas?"
+                if self.paper_remaining <= 0:
+                    self.lbl_banner.configure(
+                        text=(
+                            "No quedan hojas en bandeja. "
+                            "Cargá un sobre nuevo para seguir imprimiendo."
+                        )
                     )
-                )
+                    self.btn_banner.configure(
+                        text="Nuevo sobre…", width=110, command=self._nuevo_sobre
+                    )
+                else:
+                    detalle = (
+                        f" ({len(self.lista.fotos)} fotos × {copias} copias)"
+                        if copias > 1
+                        else ""
+                    )
+                    self.lbl_banner.configure(
+                        text=(
+                            f"Las fotos cargadas necesitan {necesarias} hojas{detalle} "
+                            f"y quedan {self.paper_remaining}. "
+                            "¿Querés ajustar las fotos cargadas?"
+                        )
+                    )
+                    self.btn_banner.configure(
+                        text="Ajustar",
+                        width=90,
+                        command=self._ajustar_fotos_sobrantes,
+                    )
         if mostrar and not self._banner_visible:
             self.banner_fotos.pack(
                 fill="x", pady=(0, 8), before=getattr(self, "_cuerpo", None)
