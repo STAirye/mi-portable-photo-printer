@@ -236,7 +236,6 @@ class App(ctk.CTk):
         prefs = self._cargar_prefs()
         self.paper_total = self._pref_int(prefs.get("paper_total"))
         self.paper_remaining = self._pref_int(prefs.get("paper_remaining"))
-        self._sheets_job = 0
         self._paper_pending = False
         self._banner_visible = False
 
@@ -910,7 +909,6 @@ class App(ctk.CTk):
         self.lbl_estado.configure(text="Conectando…", text_color=COLOR_ATENUADO)
         self._log("")
         self._log(f"Imprimiendo {len(fotos)} foto(s) · ajuste={ajuste} · copias={copias}")
-        self._sheets_job = len(fotos) * copias
         self._cola = queue.Queue()
 
         def trabajo():
@@ -936,6 +934,10 @@ class App(ctk.CTk):
                                 on_status=lambda s: self._cola.put(("evento", s)),
                             )
                         )
+                        # One photo (with its copies) finished: decrement now,
+                        # while the rest of the queue keeps printing, instead
+                        # of waiting for the whole queue.
+                        self._cola.put(("hecho", (i, len(fotos), copias)))
                 self._cola.put(("fin", jobs))
             except Exception as e:  # noqa: BLE001
                 self._cola.put(("err", e))
@@ -959,6 +961,13 @@ class App(ctk.CTk):
                     self._pintar_estado(carga)
                 elif tipo == "evento":
                     self._evento(carga)
+                elif tipo == "hecho":
+                    indice, total, copias = carga
+                    self._descontar_papel(copias)
+                    self._log(
+                        f"  [{indice}/{total}] impresa; "
+                        f"quedan {self.paper_remaining} usos."
+                    )
                 elif tipo == "fin":
                     self._fin_impresion(carga)
                     return
@@ -979,14 +988,19 @@ class App(ctk.CTk):
         if error:
             self._log(f"  {self._texto_estado(status)}")
 
+    def _descontar_papel(self, copias: int) -> None:
+        """Consume `copias` sheets from the optional counter, right away."""
+        if self.paper_total <= 0:
+            return
+        self.paper_remaining = max(0, self.paper_remaining - copias)
+        self._guardar_prefs()
+        self._pintar_papel()
+        self._actualizar_banner_papel()
+
     def _fin_impresion(self, jobs):
         self._busy = False
-        if self.paper_total > 0 and self._sheets_job > 0:
-            self.paper_remaining = max(0, self.paper_remaining - self._sheets_job)
-            self._guardar_prefs()
-            self._pintar_papel()
-            self._actualizar_banner_papel()
-        self._sheets_job = 0
+        self._pintar_papel()
+        self._actualizar_banner_papel()
         self._actualizar_boton()
         self.btn_estado.configure(state="normal")
         self.barra.set(1.0)
@@ -998,7 +1012,6 @@ class App(ctk.CTk):
 
     def _error_impresion(self, err):
         self._busy = False
-        self._sheets_job = 0
         texto = str(err)
         if any(code in texto for code in ("-7101", "-7103", "-7105")):
             self._paper_pending = True
