@@ -1265,6 +1265,10 @@ class App(ctk.CTk):
         try:
             while True:
                 tipo, carga = self._ka_cola.get_nowait()
+                if not self._ka_activo:
+                    # A message queued while/after keepalive was disabled is stale;
+                    # drop it so it cannot overwrite the "off" label (F-19).
+                    continue
                 if tipo == "estado":
                     self._set_ka_estado_dinamico(
                         lambda status=carga: self._texto_keepalive(status)
