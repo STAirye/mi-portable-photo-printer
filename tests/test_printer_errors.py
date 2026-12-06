@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from mizink.printer import PrinterError, _check_status
+from mizink.printer import PrinterError, _check_status, _job_rejection_message
 
 
 class StatusErrorTests(unittest.TestCase):
@@ -32,6 +32,17 @@ class StatusErrorTests(unittest.TestCase):
             _check_status({"error": -9999, "category": "processing",
                            "sub_category": "printing"})
         self.assertIn("-9999", str(ctx.exception))
+
+
+class JobRejectionTests(unittest.TestCase):
+    def test_not_ready_has_actionable_hint(self):
+        message = _job_rejection_message(-8002)
+        self.assertIn("-8002", message)
+        self.assertIn("not ready", message)
+        self.assertIn("paper", message)
+
+    def test_unknown_print_job_code_is_kept(self):
+        self.assertIn("-9999", _job_rejection_message(-9999))
 
 
 if __name__ == "__main__":

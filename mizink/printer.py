@@ -15,11 +15,25 @@ from .protocol import (
 from .transport import Connection
 
 CHUNK = 924  # JPEG bytes per file frame (4-byte job id is prepended => 928-byte body)
-ERR_BUSY = -8006  # print_job error code when the printer is busy / not yet ready
+ERR_BUSY = -8006      # print_job: busy / not yet ready, retried
+ERR_NOT_READY = -8002  # print_job: rejected before transfer (paper/cover/battery?)
 
 
 class PrinterError(RuntimeError):
     pass
+
+
+# print_job errors arrive before any image bytes are sent; the printer refuses the job.
+_PRINT_JOB_HINTS = {
+    ERR_NOT_READY: "printer not ready: check paper, cover, battery/power, "
+                   "or wait for the current job",
+    ERR_BUSY: "printer busy",
+}
+
+
+def _job_rejection_message(code) -> str:
+    hint = _PRINT_JOB_HINTS.get(code)
+    return f"print_job rejected (error {code})" + (f" - {hint}" if hint else "")
 
 
 # Codes seen in the Hannto printer family (the Mi Home app shows the same numbers).
@@ -214,7 +228,9 @@ class Printer:
                     delay = min(delay * 1.5, 3.0)
                     continue
                 raise PrinterError(f"printer stayed busy for >{busy_timeout:.0f}s (error {ERR_BUSY})")
-            raise PrinterError(f"print_job rejected: {r!r}")
+            if code is None:
+                raise PrinterError(f"print_job rejected: {r!r}")
+            raise PrinterError(_job_rejection_message(code))
 
     def print_many(self, sources, copies: int = 1, fit: str = "cover",
                    on_progress=None, on_status=None, timeout: float = 180.0) -> list:
