@@ -12,6 +12,7 @@ Run it with `mizink-gui` (after `pip install -e ".[gui]"`) or
 from __future__ import annotations
 
 import io
+import json
 import os
 import queue
 import sys
@@ -40,6 +41,9 @@ COLOR_OK = ("#0F4F45", "#8FD8C9")
 _WRAP_INICIAL = 300
 _CONFIG_PATH = Path(
     os.environ.get("MIZINK_CONFIG", Path.home() / ".config" / "mizink" / "config.json")
+)
+_PREFS_PATH = Path(
+    os.environ.get("MIZINK_GUI_CONFIG", Path.home() / ".config" / "mizink" / "gui.json")
 )
 _TIPOS_FOTO = [
     ("Imágenes", "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff"),
@@ -342,9 +346,14 @@ class App(ctk.CTk):
             fila,
             values=["cover", "contain", "stretch"],
             width=110,
-            command=lambda _value: self._actualizar_preview(),
+            command=self._cambiar_fit,
         )
-        self.menu_fit.set("cover")
+        prefs = self._cargar_prefs()
+        self.menu_fit.set(
+            prefs.get("fit")
+            if prefs.get("fit") in ("cover", "contain", "stretch")
+            else "contain"
+        )
         self.menu_fit.pack(side="left", padx=(6, 18))
         ctk.CTkLabel(fila, text="Copias:").pack(side="left")
         self.menu_copias = ctk.CTkOptionMenu(
@@ -515,6 +524,28 @@ class App(ctk.CTk):
             self.lbl_prev.configure(image=None, text="(no se pudo abrir)")
             self.lbl_prev_info.configure(text=str(e))
             self._preview_img = None
+
+    def _cargar_prefs(self) -> dict:
+        try:
+            datos = json.loads(_PREFS_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return datos if isinstance(datos, dict) else {}
+
+    def _guardar_prefs(self) -> None:
+        try:
+            datos = self._cargar_prefs()
+            datos["fit"] = self.menu_fit.get()
+            _PREFS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            _PREFS_PATH.write_text(
+                json.dumps(datos, indent=2) + "\n", encoding="utf-8"
+            )
+        except OSError:
+            pass  # preferencia, nunca bloquea una impresión
+
+    def _cambiar_fit(self, _valor):
+        self._actualizar_preview()
+        self._guardar_prefs()
 
     def _actualizar_preview(self):
         """Show the prepared 1040x1560 frame, so the preview matches the print.
