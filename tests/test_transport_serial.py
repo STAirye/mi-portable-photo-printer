@@ -8,6 +8,7 @@ so framing + RC4 + `Printer.rpc` are exercised without a real device.
 from __future__ import annotations
 
 import json
+import time
 import unittest
 from unittest import mock
 
@@ -17,7 +18,7 @@ from mizink import transport_serial as ts
 from mizink.crypto import Cipher
 from mizink.printer import Printer
 from mizink.protocol import (
-    CH_JSON, ENC_JSON, ENCTYPE_MIJIA, RESPONSE, build_frame, parse_frames,
+    CH_JSON, ENC_JSON, ENCTYPE_MIJIA, REQUEST, RESPONSE, build_frame, parse_frames,
 )
 
 TEST_TOKEN = "00112233445566778899aabb"
@@ -97,8 +98,16 @@ class FakePrinterSerial(FakeSerial):
         return len(data)
 
     def _handle(self, frame) -> None:
-        if frame.channel != CH_JSON:
-            raise AssertionError(f"unexpected channel {frame.channel}")
+        # F-09: assert the full frame (checksum, headers, enctype, packages),
+        # not just the channel/method, so a build_frame regression in any field
+        # fails the test instead of being silently accepted.
+        assert frame.channel == CH_JSON, f"unexpected channel {frame.channel}"
+        assert frame.interactive == REQUEST, f"unexpected interactive {frame.interactive}"
+        assert frame.encoding == ENC_JSON, f"unexpected encoding {frame.encoding}"
+        assert frame.enctype == ENCTYPE_MIJIA, f"unexpected enctype {frame.enctype}"
+        assert frame.pkg_total == 1, f"unexpected pkg_total {frame.pkg_total}"
+        assert frame.pkg_num == 1, f"unexpected pkg_num {frame.pkg_num}"
+        assert frame.checksum_ok, "frame checksum mismatch"
         request = json.loads(self.cipher.crypt(frame.body))
         if request.get("method") != "mixed_status":
             raise AssertionError(f"unexpected method {request.get('method')!r}")
@@ -115,6 +124,21 @@ class ShortWriteSerial(FakeSerial):
     def write(self, data: bytes) -> int:
         self.writes.append(bytes(data))
         return max(0, len(data) - 1)
+
+
+class FloodingSerial(FakeSerial):
+    """A port that always has data, but stops flooding after a short wall-clock time."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._flood_until = time.monotonic() + 0.4
+
+    @property
+    def in_waiting(self) -> int:
+        return 1 if time.monotonic() < self._flood_until else 0
+
+    def read(self, size: int = 1) -> bytes:
+        return b"x" * size
 
 
 class PortDiscoveryTests(unittest.TestCase):
@@ -236,6 +260,18 @@ class ConnectionTests(unittest.TestCase):
         message = str(ctx.exception)
         self.assertIn("COM_TEST", message)
         self.assertIn("Close other apps", message)
+
+    def test_pump_respects_deadline_under_continuous_data(self):
+        # F-04: a stream that never stops delivering must not make pump() overrun
+        # its deadline. The fix returns at ~0.05 s; without it, pump() keeps
+        # draining until the fake stops flooding (~0.4 s).
+        with mock.patch.object(ts.serial, "Serial", FloodingSerial):
+            conn = ts.Connection("AA:BB:CC:DD:EE:FF", port="COM_TEST")
+            conn.open()
+            start = time.monotonic()
+            conn.pump(0.05)
+            elapsed = time.monotonic() - start
+        self.assertLess(elapsed, 0.25)
 
 
 class FakePrinterTests(unittest.TestCase):

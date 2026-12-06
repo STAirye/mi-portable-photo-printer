@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from pathlib import Path
 
 from . import __version__
 from .config import resolve_address, resolve_cipher, resolve_port
@@ -52,6 +53,11 @@ def cmd_info(a):
 def cmd_print(a):
     if a.no_wait and len(a.image) > 1:
         sys.exit("--no-wait only applies to a single image (the printer prints one job at a time)")
+    missing = [img for img in a.image if not Path(img).is_file()]
+    if missing:
+        if len(missing) == 1:
+            sys.exit(f"error: image not found: {missing[0]}")
+        sys.exit(f"error: images not found: {', '.join(missing)}")
     with _open(a) as p:
         st = p.status()
         print(f"printer: {st.get('category')}/{st.get('sub_category')}, battery {_battery_pct(st)}%")
@@ -67,11 +73,13 @@ def cmd_print(a):
                 print(f"  {s.get('category')}/{s.get('sub_category')}{extra}", flush=True)
 
         if len(a.image) == 1:
-            jobs = [p.print_image(a.image[0], copies=a.copies, fit=a.fit,
-                                  on_progress=prog, on_status=status, wait=not a.no_wait)]
+            outcomes = [p.print_image(a.image[0], copies=a.copies, fit=a.fit,
+                                      on_progress=prog, on_status=status,
+                                      wait=not a.no_wait)]
         else:
-            jobs = p.print_many(a.image, copies=a.copies, fit=a.fit,
-                                on_progress=prog, on_status=status)
+            outcomes = p.print_many(a.image, copies=a.copies, fit=a.fit,
+                                    on_progress=prog, on_status=status)
+        jobs = [o.job_id for o in outcomes]
         print(f"done, job_id(s)={jobs}")
         ji = p.last_job_info
         if ji:
@@ -80,6 +88,13 @@ def cmd_print(a):
         tm = p.last_telemetry
         if tm.get("printed_total") is not None:
             print(f"  lifetime prints: {tm['printed_total']} (finished {tm['finished_total']})")
+        if any(o.idle_after_processing for o in outcomes):
+            print("note: a job finished via the idle-after-processing heuristic "
+                  "(job_info never said 'finished'); verify the sheet", file=sys.stderr)
+        failed = [o for o in outcomes if o.timed_out]
+        if failed:
+            sys.exit(f"error: print job(s) {[o.job_id for o in failed]} did not report "
+                     f"finished within the timeout")
 
 
 def cmd_keepalive(a):
@@ -151,6 +166,11 @@ def main(argv=None):
     except KeyboardInterrupt:
         sys.exit(130)
     except PrinterError as e:
+        sys.exit(f"error: {e}")
+    except (OSError, ValueError) as e:
+        # ConnectionError (printer off/port busy), FileNotFoundError (missing
+        # keystream/image), PermissionError, a bad token, etc. -> one clean line,
+        # never a traceback.
         sys.exit(f"error: {e}")
 
 

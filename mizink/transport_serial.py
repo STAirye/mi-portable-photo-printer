@@ -197,6 +197,11 @@ class Connection:
                 waiting = self._ser.in_waiting
                 if waiting:
                     self._sink(self._ser.read(waiting))
+                    # Keep honoring the deadline even while data keeps arriving:
+                    # a chatty stream must not make pump() run forever. Leftover
+                    # bytes stay in `_rx` and are drained by the next read_available.
+                    if time.monotonic() >= end:
+                        return
                     continue
             except (serial.SerialException, OSError):
                 self._lost = True

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from dataclasses import dataclass
 
 from . import image as _image
 from .crypto import Cipher
@@ -21,6 +22,24 @@ ERR_NOT_READY = -8002  # print_job: rejected before transfer (paper/cover/batter
 
 class PrinterError(RuntimeError):
     pass
+
+
+class RpcError(PrinterError):
+    """A JSON-RPC error reply from the printer (the `error` member of a reply)."""
+
+    def __init__(self, method: str, code, message=None):
+        self.method = method
+        self.code = code
+        self.message = message
+        if code is not None:
+            text = f"{method} error {code}"
+            if message:
+                text += f": {message}"
+        else:
+            text = f"{method} error"
+            if message:
+                text += f": {message}"
+        super().__init__(text)
 
 
 # print_job errors arrive before any image bytes are sent; the printer refuses the job.
@@ -57,6 +76,46 @@ def _check_status(status: dict) -> None:
         f"printer error {error}{detail} "
         f"(state {status.get('category')}/{status.get('sub_category')})"
     )
+
+
+def _rpc_result(reply, method: str):
+    """Unwrap a JSON-RPC reply's ``result``, raising ``RpcError`` on an error reply.
+
+    ``rpc()`` returns the whole decoded reply object; an error reply is
+    ``{"id": N, "error": {"code": ..., "message": ...}}``. The status/job/info
+    wrappers must not silently treat that as an empty result.
+    """
+    if not isinstance(reply, dict):
+        raise PrinterError(f"{method}: unexpected reply {reply!r}")
+    err = reply.get("error")
+    if not err:
+        return reply.get("result")
+    if isinstance(err, dict):
+        code = err.get("code")
+        message = err.get("message")
+    else:
+        code = None
+        message = str(err)
+    raise RpcError(method, code, message)
+
+
+@dataclass
+class PrintOutcome:
+    """The result of one `print_image` call: did the job actually finish?"""
+
+    job_id: int
+    finished: bool = False             # job_info reported job_state == "finished"
+    idle_after_processing: bool = False  # printer went idle after being seen processing
+    timed_out: bool = False            # neither signal arrived within the timeout
+    job_state: str | None = None       # last job_info.job_state
+    prt_copies: int | None = None      # last job_info.prt_copies
+    print_time: int | None = None      # last job_info.print_time
+    error: int | None = None           # last mixed_status.error seen while waiting
+
+    @property
+    def completed(self) -> bool:
+        """The printer demonstrably finished (a real `finished`, or idle-after-processing)."""
+        return self.finished or self.idle_after_processing
 
 
 class Printer:
@@ -121,8 +180,12 @@ class Printer:
             self.conn.pump(0.3)
             self._drain()
             return None
-        end = time.time() + timeout
-        while time.time() < end:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if not self.conn.is_open:
+                # A read/write error already marked the link lost; fail fast instead
+                # of hot-looping pump() until the timeout.
+                raise PrinterError(f"link lost waiting for reply to {method!r}")
             self.conn.pump(0.03)
             self._drain()
             for f in list(self._frames):
@@ -134,6 +197,9 @@ class Printer:
                     if j.get("id") == mid:
                         self._frames.remove(f)
                         return j
+            # pump() sleeps while idle, but never assume it did: cap the loop so a
+            # future bug can not turn this into a 100% CPU spin.
+            time.sleep(0.005)
         raise PrinterError(f"timeout waiting for reply to {method!r}")
 
     def events(self) -> list:
@@ -152,11 +218,12 @@ class Printer:
         return decoded
 
     # -- commands --------------------------------------------------------
-    def status(self) -> dict:
-        return self.rpc("mixed_status", []).get("result", {})
+    def status(self, timeout: float = 15.0) -> dict:
+        return _rpc_result(self.rpc("mixed_status", [], timeout=timeout),
+                           "mixed_status") or {}
 
     def device_info(self) -> dict:
-        r = self.rpc("get_prop", ["device_info"]).get("result", [{}])
+        r = _rpc_result(self.rpc("get_prop", ["device_info"]), "get_prop")
         return r[0] if isinstance(r, list) and r else {}
 
     def clean_data(self) -> None:
@@ -169,7 +236,7 @@ class Printer:
 
     def job_info(self, job_id: int) -> dict:
         """Per-job status: job_state, prt_copies, transfer_time, print_time, ..."""
-        r = self.rpc("job_info", [job_id]).get("result", [{}])
+        r = _rpc_result(self.rpc("job_info", [job_id]), "job_info")
         return r[0] if isinstance(r, list) and r else {}
 
     @staticmethod
@@ -212,7 +279,7 @@ class Printer:
         The native app polls print_job until the printer accepts it (e.g. right after connect
         or while a previous job is still running); we do the same with a short backoff.
         """
-        end = time.time() + busy_timeout
+        end = time.monotonic() + busy_timeout
         delay = 0.5
         while True:
             r = self.rpc("print_job", {"copies": copies, "channel": 64,
@@ -223,7 +290,7 @@ class Printer:
             err = r.get("error")
             code = err.get("code") if isinstance(err, dict) else None
             if code == ERR_BUSY:
-                if time.time() < end:
+                if time.monotonic() < end:
                     self.conn.pump(delay)
                     delay = min(delay * 1.5, 3.0)
                     continue
@@ -234,24 +301,34 @@ class Printer:
 
     def print_many(self, sources, copies: int = 1, fit: str = "cover",
                    on_progress=None, on_status=None, timeout: float = 180.0) -> list:
-        """Print several images in sequence, waiting for each to finish. Returns job ids."""
+        """Print several images in sequence, waiting for each to finish.
+
+        Returns one `PrintOutcome` per image, in order.
+        """
         sources = list(sources)
-        jobs = []
+        outcomes = []
         for i, src in enumerate(sources):
             try:
-                jobs.append(self.print_image(src, copies=copies, fit=fit, on_progress=on_progress,
-                                             on_status=on_status, wait=True, timeout=timeout))
+                outcomes.append(self.print_image(src, copies=copies, fit=fit,
+                                                 on_progress=on_progress,
+                                                 on_status=on_status, wait=True,
+                                                 timeout=timeout))
             except Exception as e:
-                raise PrinterError(f"image {i + 1}/{len(sources)} ({src}): {e} "
-                                   f"(printed job ids so far: {jobs})") from e
-        return jobs
+                raise PrinterError(
+                    f"image {i + 1}/{len(sources)} ({src}): {e} "
+                    f"(printed job ids so far: {[o.job_id for o in outcomes]})"
+                ) from e
+        return outcomes
 
     def print_image(self, source, copies: int = 1, fit: str = "cover",
                     on_progress=None, on_status=None, wait: bool = True,
-                    timeout: float = 180.0) -> int:
-        """Resize `source` to 1040x1560 and print it. Returns the job id.
+                    timeout: float = 180.0) -> PrintOutcome:
+        """Resize `source` to 1040x1560 and print it.
 
-        If `wait`, block until the printer returns to idle (or `timeout`).
+        Returns a `PrintOutcome`. If `wait`, block until the job reports `finished`,
+        or the printer goes idle after processing (the `idle_after_processing`
+        heuristic); otherwise the outcome carries `timed_out=True`, which the caller
+        must treat as "did not finish", not "printed".
         """
         jpeg = _image.prepare(source, fit=fit)
         self.clean_data()  # the native app resets the data channel before every job
@@ -260,11 +337,12 @@ class Printer:
         ok = self.rpc("confirm_job", [job_id])
         if ok.get("result") != ["OK"]:
             raise PrinterError(f"confirm_job failed: {ok!r}")
+        outcome = PrintOutcome(job_id=job_id)
         if not wait:
-            return job_id
-        end = time.time() + timeout
+            return outcome
+        end = time.monotonic() + timeout
         seen_printing = False
-        while time.time() < end:
+        while time.monotonic() < end:
             self.conn.pump(1.5)
             for ev in self.events():
                 if ev.get("method") == "event.big_data":
@@ -274,14 +352,32 @@ class Printer:
             info = self.job_info(job_id)
             if info:
                 self.last_job_info = info
+                outcome.job_state = info.get("job_state")
+                outcome.prt_copies = info.get("prt_copies")
+                outcome.print_time = info.get("print_time")
             st = self.status()
             if on_status:
                 on_status(st)
-            _check_status(st)
+            outcome.error = st.get("error")
+            try:
+                _check_status(st)
+            except PrinterError as e:
+                # Carry how far the job got (prt_copies) so the caller can account
+                # for the sheets a multi-copy job already consumed before it errored
+                # on paper (F-08).
+                if getattr(e, "outcome", None) is None:
+                    e.outcome = outcome
+                raise
             cat = st.get("category")
             if cat == "processing":
                 seen_printing = True
-            # prefer the explicit per-job signal; fall back to the idle-after-printing heuristic
-            if info.get("job_state") == "finished" or (cat == "idle" and seen_printing):
+            # The explicit per-job signal is authoritative; idle-after-processing is
+            # only a fallback when job_info never says "finished".
+            if outcome.job_state == "finished":
+                outcome.finished = True
                 break
-        return job_id
+            if cat == "idle" and seen_printing:
+                outcome.idle_after_processing = True
+                break
+        outcome.timed_out = not outcome.completed
+        return outcome

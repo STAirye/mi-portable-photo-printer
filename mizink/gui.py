@@ -29,7 +29,13 @@ from . import i18n
 from .config import resolve_address, resolve_cipher, resolve_port
 from .i18n import tr
 from .image import prepare
-from .printer import Printer
+from .printer import Printer, PrinterError
+from .queue_math import (
+    fotos_pendientes,
+    hojas_consumidas,
+    hojas_necesarias,
+    recortar_impresas,
+)
 
 APP = "mizink"
 
@@ -137,22 +143,6 @@ def _battery_pct(status: dict):
     return value if value is not None else status.get("battery")
 
 
-def fotos_pendientes(total: int, impresas: int) -> int:
-    """Photos still to print in the active queue; never negative.
-
-    The paper banner must count what is *left*, not the whole list: while a
-    queue prints, the sheets already consumed are gone from `paper_remaining`
-    too, so counting every loaded photo made the warning appear mid-queue even
-    when the rest fit.
-    """
-    return max(0, int(total) - int(impresas))
-
-
-def hojas_necesarias(pendientes: int, copias: int) -> int:
-    """Sheets needed by the photos that are still queued, copies included."""
-    return max(0, int(pendientes)) * max(1, int(copias))
-
-
 def _repo_file(name: str) -> Path:
     """A license file, from the source tree or from PyInstaller's _MEIPASS."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
@@ -201,6 +191,16 @@ class ListaFotos(ctk.CTkFrame):
     def vaciar(self):
         self.fotos.clear()
         self.sel = None
+        self._render()
+        self._notificar()
+
+    def quitar_primeras(self, cantidad: int):
+        """Drop the first `cantidad` photos (already printed); keep the rest."""
+        self.fotos = recortar_impresas(self.fotos, cantidad)
+        if not self.fotos:
+            self.sel = None
+        elif self.sel is not None:
+            self.sel = min(self.sel, len(self.fotos) - 1)
         self._render()
         self._notificar()
 
@@ -299,6 +299,7 @@ class App(ctk.CTk):
         self.paper_total = self._pref_int(prefs.get("paper_total"))
         self.paper_remaining = self._pref_int(prefs.get("paper_remaining"))
         self._paper_pending = False
+        self._paper_pending_sheets = 1
         self._banner_visible = False
         self._cancelar: threading.Event | None = None
 
@@ -1012,9 +1013,9 @@ class App(ctk.CTk):
         restantes = total
         if self._paper_pending and messagebox.askyesno(
             tr("pending_job_title"),
-            tr("pending_job_question"),
+            tr("pending_job_question", n=self._paper_pending_sheets),
         ):
-            restantes = max(0, total - 1)
+            restantes = max(0, total - self._paper_pending_sheets)
         self._paper_pending = False
         self.paper_total = total
         self.paper_remaining = restantes
@@ -1248,9 +1249,7 @@ class App(ctk.CTk):
                         p.rpc("retime", [], timeout=3.0)
                         if self._cerrando or self._ka_pausa.is_set():
                             break
-                        status = p.rpc("mixed_status", [], timeout=3.0).get(
-                            "result", {}
-                        )
+                        status = p.status(timeout=3.0)
                         self._ka_cola.put(("estado", status))
                         self._esperar_ka(KA_INTERVALO)
             except Exception as e:  # noqa: BLE001
@@ -1421,11 +1420,7 @@ class App(ctk.CTk):
 
         def trabajo():
             with Printer(address, cipher, port=port) as p:
-                if automatico:
-                    return p.rpc("mixed_status", [], timeout=timeout).get(
-                        "result", {}
-                    )
-                return p.status()
+                return p.status(timeout=timeout)
 
         def listo(status, err):
             self._busy = False
@@ -1538,24 +1533,31 @@ class App(ctk.CTk):
                         self._cola.put(
                             ("log", f"[{i}/{len(fotos)}] {Path(foto).name}")
                         )
-                        jobs.append(
-                            p.print_image(
-                                foto,
-                                copies=copias,
-                                fit=ajuste,
-                                # A 2x3 ZINK print takes ~50 s; 120 s bounds how long
-                                # a stuck poll can keep COM3 open.
-                                timeout=120.0,
-                                on_progress=lambda a, b: self._cola.put(
-                                    ("prog", (a, b))
-                                ),
-                                on_status=lambda s: self._cola.put(("evento", s)),
-                            )
+                        outcome = p.print_image(
+                            foto,
+                            copies=copias,
+                            fit=ajuste,
+                            # A 2x3 ZINK print takes ~50 s; 120 s bounds how long
+                            # a stuck poll can keep COM3 open.
+                            timeout=120.0,
+                            on_progress=lambda a, b: self._cola.put(
+                                ("prog", (a, b))
+                            ),
+                            on_status=lambda s: self._cola.put(("evento", s)),
                         )
+                        if outcome.timed_out:
+                            raise PrinterError(
+                                f"print job {outcome.job_id} did not report finished "
+                                f"within 120s (last state: "
+                                f"{outcome.job_state or 'unknown'})"
+                            )
+                        jobs.append(outcome.job_id)
                         # One photo (with its copies) finished: decrement now,
                         # while the rest of the queue keeps printing, instead
-                        # of waiting for the whole queue.
-                        self._cola.put(("hecho", (i, len(fotos), copias)))
+                        # of waiting for the whole queue. Count the sheets the
+                        # printer reports, not the requested copies (F-08).
+                        sheets = hojas_consumidas(outcome.prt_copies, copias)
+                        self._cola.put(("hecho", (i, len(fotos), sheets)))
                         if self._cancelar is not None and self._cancelar.is_set():
                             cancelado = True
                             break
@@ -1566,7 +1568,13 @@ class App(ctk.CTk):
                 else:
                     self._cola.put(("fin", jobs))
             except Exception as e:  # noqa: BLE001
-                self._cola.put(("err", e))
+                # Carry the sheets the failed job likely consumed, so a no-paper
+                # error can offer the right correction (F-08).
+                outcome = getattr(e, "outcome", None)
+                sheets = hojas_consumidas(
+                    outcome.prt_copies if outcome is not None else None, copias
+                )
+                self._cola.put(("err", (e, sheets)))
 
         threading.Thread(target=trabajo, daemon=True).start()
         self._poll_impresion()
@@ -1590,11 +1598,11 @@ class App(ctk.CTk):
                 elif tipo == "evento":
                     self._evento(carga)
                 elif tipo == "hecho":
-                    indice, total, copias = carga
+                    indice, total, sheets = carga
                     # Update the queue position *before* the counter, so the
                     # banner judges the photos that are still pending.
                     self._impresas = max(self._impresas, indice)
-                    self._descontar_papel(copias)
+                    self._descontar_papel(sheets)
                     self._log(
                         tr(
                             "printed_row",
@@ -1635,6 +1643,21 @@ class App(ctk.CTk):
         self._pintar_papel()
         self._actualizar_banner_papel()
 
+    def _recortar_impresas(self):
+        """Drop the photos this run already printed; the next Imprimir resumes.
+
+        After a cancel or a mid-queue error the completed photos must leave the
+        list, otherwise pressing Imprimir again reprints them (F-07).
+        """
+        n = min(self._impresas, len(self.lista.fotos))
+        if n <= 0:
+            return
+        self.lista.quitar_primeras(n)
+        self._impresas = 0
+        self._log(tr("trimmed_printed", n=n))
+        self._actualizar_boton()
+        self._actualizar_banner_papel()
+
     def _cancelar_cola(self):
         """Stop sending the rest of the queue after the current photo finishes."""
         if not self._busy or self._cancelar is None:
@@ -1660,6 +1683,7 @@ class App(ctk.CTk):
             COLOR_AVISO,
         )
         self._log(tr("cancelled_log", jobs=jobs))
+        self._recortar_impresas()
 
     def _fin_impresion(self, jobs):
         self._busy = False
@@ -1686,22 +1710,25 @@ class App(ctk.CTk):
             self._vaciar()
             self._log(tr("done_cleared"))
 
-    def _error_impresion(self, err):
+    def _error_impresion(self, carga):
+        err, sheets = carga
         self._busy = False
         self._cancelar = None
         self.btn_cancelar.configure(state="disabled")
         texto = str(err)
         if any(code in texto for code in ("-7101", "-7103", "-7105")):
             self._paper_pending = True
+            self._paper_pending_sheets = sheets
             self._log(tr("no_paper_log"))
         self._actualizar_boton()
         self.btn_estado.configure(state="normal")
         self._reanudar_keepalive()
         self.barra.set(0)
         # The queue also ends on an error: keep the "printed x of y" report.
+        impresas = self._impresas
         resumen = (
-            tr("printed_summary", x=self._impresas, y=self._total_cola)
-            if self._impresas
+            tr("printed_summary", x=impresas, y=self._total_cola)
+            if impresas
             else ""
         )
         self._set_estado_dinamico(
@@ -1710,6 +1737,7 @@ class App(ctk.CTk):
         self._log(f"ERROR: {err}")
         if resumen:
             self._log(resumen)
+        self._recortar_impresas()
         messagebox.showerror(
             tr("print_error_title"),
             f"{err}\n\n{resumen}" if resumen else str(err),

@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-import importlib.util
 import string
 import unittest
 from pathlib import Path
 
 from mizink import i18n
+from mizink.queue_math import (
+    fotos_pendientes,
+    hojas_consumidas,
+    hojas_necesarias,
+    recortar_impresas,
+)
 
 _GUI = Path(__file__).resolve().parent.parent / "mizink" / "gui.py"
 
@@ -68,36 +73,41 @@ class TranslateTests(unittest.TestCase):
             self.assertEqual(i18n.language_from_label(etiqueta), codigo)
 
 
-_HAVE_CTK = importlib.util.find_spec("customtkinter") is not None
-
-
-@unittest.skipUnless(_HAVE_CTK, "customtkinter (.[gui]) not installed")
 class QueueMathTests(unittest.TestCase):
     """The paper banner counts the photos still queued, not the whole list."""
 
     def test_pending_photos(self):
-        from mizink.gui import fotos_pendientes
-
         self.assertEqual(fotos_pendientes(4, 0), 4)
         self.assertEqual(fotos_pendientes(4, 3), 1)
         self.assertEqual(fotos_pendientes(4, 4), 0)
         self.assertEqual(fotos_pendientes(4, 9), 0)
 
     def test_sheets_needed_with_copies(self):
-        from mizink.gui import hojas_necesarias
-
         self.assertEqual(hojas_necesarias(3, 1), 3)
         self.assertEqual(hojas_necesarias(3, 2), 6)
         self.assertEqual(hojas_necesarias(0, 3), 0)
 
     def test_mid_queue_banner_uses_remaining_photos(self):
-        from mizink.gui import fotos_pendientes, hojas_necesarias
-
         # 6 photos queued, 4 already printed, 5 sheets left, 1 copy: fits.
         pendientes = fotos_pendientes(6, 4)
         self.assertFalse(hojas_necesarias(pendientes, 1) > 5)
         # The old full-list check (6 > 5) was the false positive.
         self.assertTrue(hojas_necesarias(6, 1) > 5)
+
+    def test_recortar_impresas_drops_printed_photos(self):
+        # After a cancel/error with 1 of 3 printed, only the remaining 2 stay
+        # (F-07): the next run must not reprint the already-printed photo.
+        self.assertEqual(recortar_impresas(["a", "b", "c"], 1), ["b", "c"])
+        self.assertEqual(recortar_impresas(["a", "b", "c"], 0), ["a", "b", "c"])
+        self.assertEqual(recortar_impresas(["a", "b"], 3), [])
+        self.assertEqual(recortar_impresas([], 1), [])
+
+    def test_hojas_consumidas_measured_vs_fallback(self):
+        # The printer's own count wins (0 means none were printed) (F-08).
+        self.assertEqual(hojas_consumidas(2, 3), 2)
+        self.assertEqual(hojas_consumidas(0, 3), 0)
+        # Unknown count -> the requested copies are the upper bound.
+        self.assertEqual(hojas_consumidas(None, 3), 3)
 
 
 if __name__ == "__main__":

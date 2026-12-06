@@ -155,7 +155,7 @@ _CATALOG: dict[str, dict[str, str]] = {
         "pending_job_title": "Trabajo pendiente",
         "pending_job_question": (
             "El trabajo que quedó cortado puede salir solo al recargar papel.\n"
-            "¿Descontar 1 hoja?"
+            "¿Descontar {n} hoja(s)?"
         ),
         "adjust_paper_title": "Ajustar papel",
         "adjust_paper_question": "¿Cuántas hojas quedan en la bandeja?",
@@ -212,6 +212,7 @@ _CATALOG: dict[str, dict[str, str]] = {
         "done_message": "Impreso {x} de {y} foto(s).\njob_id(s): {jobs}",
         "done_clear_question": "Se imprimieron todas. ¿Quieres borrar la cola?",
         "done_cleared": "Cola borrada.",
+        "trimmed_printed": "Se quitaron {n} foto(s) ya impresas de la cola.",
         "no_paper_log": (
             "  (sin papel: el trabajo puede reanudarse al recargar; después ajusta "
             "el contador con «Ajustar…»)"
@@ -363,7 +364,7 @@ _CATALOG: dict[str, dict[str, str]] = {
         "pending_job_title": "Pending job",
         "pending_job_question": (
             "The cut-off job may resume by itself when paper is reloaded.\n"
-            "Deduct 1 sheet?"
+            "Deduct {n} sheet(s)?"
         ),
         "adjust_paper_title": "Adjust paper",
         "adjust_paper_question": "How many sheets are left in the tray?",
@@ -420,6 +421,7 @@ _CATALOG: dict[str, dict[str, str]] = {
         "done_message": "Printed {x} of {y} photo(s).\njob_id(s): {jobs}",
         "done_clear_question": "All photos were printed. Do you want to clear the queue?",
         "done_cleared": "Queue cleared.",
+        "trimmed_printed": "Removed {n} already-printed photo(s) from the queue.",
         "no_paper_log": (
             "  (no paper: the job may resume when paper is reloaded; then adjust "
             "the counter with “Adjust…”.)"

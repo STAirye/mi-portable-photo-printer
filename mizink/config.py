@@ -32,7 +32,8 @@ def _load_file() -> dict:
     p = _config_path()
     if p.is_file():
         try:
-            return json.loads(p.read_text())
+            data = json.loads(p.read_text())
+            return data if isinstance(data, dict) else {}
         except ValueError:
             return {}
     return {}
@@ -50,15 +51,34 @@ def resolve_port(cli_port: str | None = None) -> str | None:
     return cli_port or os.environ.get(ENV_PORT) or _load_file().get("port") or None
 
 
+def _cipher_from_token(token) -> Cipher:
+    """Build the cipher from a token, failing cleanly on a malformed value."""
+    if not isinstance(token, str) or len(token) != 24 or any(
+        c not in "0123456789abcdefABCDEF" for c in token
+    ):
+        raise SystemExit("invalid token: must be exactly 24 hex characters")
+    return Cipher.from_token(token)
+
+
+def _cipher_from_keystream(ks_path) -> Cipher:
+    """Build the cipher from a keystream file, failing cleanly if it is missing/short."""
+    p = Path(ks_path).expanduser()
+    if not p.is_file():
+        raise SystemExit(f"keystream file not found: {ks_path}")
+    data = p.read_bytes()
+    if len(data) < 928:
+        raise SystemExit(f"keystream file too short: {len(data)} bytes (need at least 928)")
+    return Cipher.from_keystream(data)
+
+
 def resolve_cipher(cli_token: str | None = None, cli_keystream: str | None = None) -> Cipher:
     fileconf = _load_file()
     token = cli_token or os.environ.get(ENV_TOKEN) or fileconf.get("token")
     if token:
-        return Cipher.from_token(token)
+        return _cipher_from_token(token)
     ks_path = cli_keystream or os.environ.get(ENV_KEYSTREAM) or fileconf.get("keystream_file")
     if ks_path:
-        data = Path(ks_path).expanduser().read_bytes()
-        return Cipher.from_keystream(data)
+        return _cipher_from_keystream(ks_path)
     raise SystemExit(
         "no key material: provide --token (see docs/GET_KEY.md), MIZINK_TOKEN, "
         "or a --keystream file recovered from a capture")
