@@ -103,6 +103,9 @@ def cmd_keepalive(a):
     def paused():
         return bool(a.pause_file) and os.path.exists(a.pause_file)
 
+    if a.interval <= 0:
+        sys.exit("error: --interval must be > 0")
+
     while True:
         if paused():
             time.sleep(1)
@@ -111,7 +114,10 @@ def cmd_keepalive(a):
             with _open(a) as p:
                 print(f"connected to {p.address}; holding link with retime (Ctrl+C to stop)", flush=True)
                 last = None
-                while p.conn.is_open and not paused():
+                # A dropped link is detected by the next rpc/status (PrinterError
+                # "link lost" or a reply timeout), not by watching is_open: on
+                # Windows the COM handle can stay open after the RFCOMM link dies.
+                while not paused():
                     p.rpc("retime", [])          # reset the ~10-min idle auto-off timer
                     st = p.status()
                     pct = _battery_pct(st)
@@ -119,17 +125,16 @@ def cmd_keepalive(a):
                         last = pct
                         print(time.strftime('%H:%M:%S'), st.get("category"),
                               pct, "%", flush=True)
-                    end = time.time() + a.interval
-                    while time.time() < end and not paused():
+                    end = time.monotonic() + a.interval
+                    while time.monotonic() < end and p.conn.is_open and not paused():
                         p.conn.pump(0.2)
-                if paused():
-                    print("pause file present; releasing link", flush=True)
+                print("pause file present; releasing link", flush=True)
         except KeyboardInterrupt:
             print("\nstopped")
             return
-        except Exception as e:  # link dropped / open failed -> retry
+        except Exception as e:  # link dropped / open failed
             if not a.reconnect:
-                raise
+                raise PrinterError(f"link dropped ({e}); rerun with --reconnect") from e
             print(f"link issue ({e}); reconnecting in {a.interval}s", flush=True)
             time.sleep(a.interval)
 
@@ -154,8 +159,10 @@ def main(argv=None):
 
     s = sub.add_parser("keepalive", help="hold the link open and keep the printer awake (retime)")
     _common(s)
-    s.add_argument("--interval", type=float, default=30.0)
-    s.add_argument("--reconnect", action="store_true", help="auto-reconnect if the link drops")
+    s.add_argument("--interval", type=float, default=10.0,
+                   help="seconds between retime pings (below the ~15 s idle drop)")
+    s.add_argument("--reconnect", action="store_true",
+                   help="reconnect if the link drops (without it, the command exits with an error)")
     s.add_argument("--pause-file", help="release the link while this file exists (lets another "
                                         "process, e.g. `mizink print`, use the single channel)")
     s.set_defaults(fn=cmd_keepalive)

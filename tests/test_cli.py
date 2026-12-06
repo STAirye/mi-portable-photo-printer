@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from mizink import transport_serial as ts
 from mizink.cli import _battery_pct, main
+from mizink.printer import PrinterError
 
 
 class BatteryTests(unittest.TestCase):
@@ -73,6 +75,94 @@ class CliErrorPathTests(unittest.TestCase):
         self.assertIn("error:", message)
         self.assertIn("COM_NOPE", message)
         self.assertNotIn("Traceback", message)
+
+
+class _FakeConn:
+    def __init__(self, is_open=True):
+        self.is_open = is_open
+
+    def pump(self, seconds):
+        pass
+
+
+class _FakePrinter:
+    """Minimal Printer stand-in for the keepalive loop (no real connection)."""
+
+    def __init__(self, address="AA:BB:CC:DD:EE:FF", fail_first_rpc=False,
+                 interrupt_after=None):
+        self.address = address
+        self.conn = _FakeConn()
+        self.fail_first_rpc = fail_first_rpc
+        self.interrupt_after = interrupt_after
+        self.rpc_calls = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def rpc(self, method, params):
+        self.rpc_calls += 1
+        if self.fail_first_rpc and self.rpc_calls == 1:
+            raise PrinterError("link lost waiting for reply to 'retime'")
+        if self.interrupt_after is not None and self.rpc_calls >= self.interrupt_after:
+            raise KeyboardInterrupt
+        return {"result": None}
+
+    def status(self):
+        return {"category": "idle", "battery_pct": 87}
+
+
+class KeepaliveTests(unittest.TestCase):
+    """F-03: keepalive reconnect is an explicit policy, never an implicit one."""
+
+    def test_interval_zero_exits_cleanly(self):
+        with mock.patch("mizink.cli._open") as fake_open:
+            with self.assertRaises(SystemExit) as ctx:
+                main(["keepalive", "--address", "AA:BB:CC:DD:EE:FF",
+                      "--token", "00" * 12, "--interval", "0"])
+        self.assertIn("interval", str(ctx.exception))
+        fake_open.assert_not_called()
+
+    def test_drop_without_reconnect_exits_cleanly(self):
+        with mock.patch("mizink.cli._open",
+                        return_value=_FakePrinter(fail_first_rpc=True)):
+            with self.assertRaises(SystemExit) as ctx:
+                main(["keepalive", "--address", "AA:BB:CC:DD:EE:FF",
+                      "--token", "00" * 12, "--interval", "1"])
+        msg = str(ctx.exception)
+        self.assertIn("link dropped", msg)
+        self.assertIn("--reconnect", msg)
+        self.assertNotIn("Traceback", msg)
+
+    def test_with_reconnect_reopens_after_drop(self):
+        opens = []
+
+        def fake_open(a):
+            opens.append(1)
+            if len(opens) == 1:
+                return _FakePrinter(fail_first_rpc=True)
+            return _FakePrinter(interrupt_after=1)
+
+        with mock.patch("mizink.cli._open", side_effect=fake_open), \
+             mock.patch("mizink.cli.time.sleep", return_value=None):
+            main(["keepalive", "--address", "AA:BB:CC:DD:EE:FF",
+                  "--token", "00" * 12, "--interval", "1", "--reconnect"])
+        self.assertEqual(len(opens), 2)
+
+    def test_pause_file_blocks_open(self):
+        with tempfile.TemporaryDirectory() as d:
+            pause = Path(d) / "pause"
+            pause.touch()
+            with mock.patch("mizink.cli._open") as fake_open, \
+                 mock.patch("mizink.cli.time.sleep", side_effect=KeyboardInterrupt):
+                # Ctrl+C while waiting on the pause file: the loop must not have
+                # opened the COM port yet.
+                with self.assertRaises(SystemExit):
+                    main(["keepalive", "--address", "AA:BB:CC:DD:EE:FF",
+                          "--token", "00" * 12, "--pause-file", str(pause)])
+            fake_open.assert_not_called()
 
 
 if __name__ == "__main__":
