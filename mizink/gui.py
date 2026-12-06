@@ -1,0 +1,720 @@
+"""mizink GUI — pick photos, preview them and print over the existing transport.
+
+The visual/structural pattern is adapted from autoREM 2.0 (`gui/app.py`,
+`gui/widgets.py`, `gui/runner.py`): customtkinter shell with a sidebar, titulada
+cards, `etiqueta_envolvente`, a log box and a queue + `after` poll so the worker
+never touches Tk.
+
+Run it with `mizink-gui` (after `pip install -e ".[gui]"`) or
+`python -m mizink.gui`.
+"""
+
+from __future__ import annotations
+
+import os
+import queue
+import sys
+import threading
+from pathlib import Path
+from tkinter import filedialog, messagebox
+
+import customtkinter as ctk
+from PIL import Image, ImageOps, ImageTk
+
+from .config import resolve_address, resolve_cipher, resolve_port
+from .printer import Printer
+
+APP = "mizink"
+
+# Same palette as autoREM 2.0 (gui/widgets.py): muted text, a slightly darker
+# box than the page, and amber for warnings.
+COLOR_AVISO = ("#a05a00", "#F0C070")
+COLOR_ATENUADO = ("#888888", "#aaaaaa")
+COLOR_CAJA = ("gray81", "gray20")
+COLOR_TEXTO_TRANSPARENTE = ("gray10", "#DCE4EE")
+COLOR_ERROR = ("#8C1D18", "#F2B8B4")
+COLOR_OK = ("#0F4F45", "#8FD8C9")
+
+_WRAP_INICIAL = 300
+_CONFIG_PATH = Path(
+    os.environ.get("MIZINK_CONFIG", Path.home() / ".config" / "mizink" / "config.json")
+)
+_TIPOS_FOTO = [
+    ("Imágenes", "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff"),
+    ("Todos", "*.*"),
+]
+
+
+# -- widgets (adapted from autoREM gui/widgets.py) --------------------------
+def etiqueta_envolvente(parent, text, **kwargs):
+    """CTkLabel whose wraplength follows the parent width.
+
+    Starts with a small wraplength so the label does not ask for its full text
+    width first (the "trinquete" that makes a page rebuild itself ~100 times).
+    """
+    kwargs.setdefault("wraplength", _WRAP_INICIAL)
+    lbl = ctk.CTkLabel(parent, text=text, justify="left", anchor="w", **kwargs)
+    parent.bind(
+        "<Configure>",
+        lambda e: lbl.configure(
+            wraplength=lbl._reverse_widget_scaling(max(e.width - 20, 50))
+        ),
+        add="+",
+    )
+    return lbl
+
+
+def caja_titulada(parent, titulo):
+    caja = ctk.CTkFrame(parent, fg_color=COLOR_CAJA)
+    ctk.CTkLabel(
+        caja, text=titulo, anchor="w", font=ctk.CTkFont(weight="bold")
+    ).pack(fill="x", padx=8, pady=(6, 0))
+    return caja
+
+
+def separador(parent, pady=(12, 6)):
+    ctk.CTkFrame(parent, height=1, fg_color=COLOR_ATENUADO).pack(fill="x", pady=pady)
+
+
+def crear_log(parent, root, height=7):
+    """Log box (CTkTextbox) with the same shape as autoREM's widgets.crear_log."""
+    caja = ctk.CTkFrame(parent)
+    ctk.CTkLabel(caja, text="Registro", anchor="w").pack(fill="x", padx=6, pady=(4, 0))
+    txt = ctk.CTkTextbox(
+        caja,
+        height=height * 20,
+        wrap="word",
+        font=ctk.CTkFont(family="Consolas", size=12),
+        state="disabled",
+    )
+    txt.pack(fill="both", expand=True, padx=6, pady=6)
+
+    def log(msg=""):
+        txt.configure(state="normal")
+        txt.insert("end", str(msg) + "\n")
+        txt.see("end")
+        txt.configure(state="disabled")
+        root.update_idletasks()
+
+    def limpiar():
+        txt.configure(state="normal")
+        txt.delete("1.0", "end")
+        txt.configure(state="disabled")
+
+    return caja, log, limpiar
+
+
+def _battery_pct(status: dict):
+    value = status.get("battery_pct")
+    return value if value is not None else status.get("battery")
+
+
+class ListaFotos(ctk.CTkFrame):
+    """One clickable row per photo; the selected row drives the preview."""
+
+    def __init__(self, parent, on_select):
+        super().__init__(parent, fg_color="transparent")
+        self.fotos: list[Path] = []
+        self.sel: int | None = None
+        self._on_select = on_select
+        self._botones: list[ctk.CTkButton] = []
+        self._render()
+
+    # -- public API ------------------------------------------------------
+    def agregar(self, rutas):
+        existentes = {str(p).lower() for p in self.fotos}
+        for ruta in rutas:
+            p = Path(ruta)
+            if str(p).lower() not in existentes:
+                self.fotos.append(p)
+                existentes.add(str(p).lower())
+        if self.sel is None and self.fotos:
+            self.sel = 0
+        self._render()
+        self._notificar()
+
+    def quitar(self):
+        if self.sel is None:
+            return
+        del self.fotos[self.sel]
+        self.sel = min(self.sel, len(self.fotos) - 1) if self.fotos else None
+        self._render()
+        self._notificar()
+
+    def vaciar(self):
+        self.fotos.clear()
+        self.sel = None
+        self._render()
+        self._notificar()
+
+    def seleccionar(self, indice):
+        if not 0 <= indice < len(self.fotos):
+            return
+        self.sel = indice
+        self._marcar()
+        self._notificar()
+
+    # -- internals -------------------------------------------------------
+    def _notificar(self):
+        self._on_select(self.fotos[self.sel] if self.sel is not None else None)
+
+    def _marcar(self):
+        for i, boton in enumerate(self._botones):
+            boton.configure(
+                fg_color=("gray75", "gray25") if i == self.sel else "transparent"
+            )
+
+    def _render(self):
+        for hijo in list(self.winfo_children()):
+            hijo.destroy()
+        self._botones = []
+        if not self.fotos:
+            ctk.CTkLabel(
+                self, text="(ninguna foto)", text_color=COLOR_ATENUADO
+            ).pack(anchor="w", padx=6, pady=4)
+            return
+        for i, ruta in enumerate(self.fotos):
+            boton = ctk.CTkButton(
+                self,
+                text=f"{i + 1}. {ruta.name}",
+                anchor="w",
+                fg_color="transparent",
+                text_color=COLOR_TEXTO_TRANSPARENTE,
+                command=lambda i=i: self.seleccionar(i),
+            )
+            boton.pack(fill="x", padx=2, pady=1)
+            self._botones.append(boton)
+        self._marcar()
+
+
+class App(ctk.CTk):
+    def __init__(self, fotos=None):
+        super().__init__()
+        self.title(f"{APP} — imprimir fotos")
+        self.geometry("1120x820")
+        self.minsize(980, 700)
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+
+        self._paginas: dict[str, ctk.CTkFrame] = {}
+        self._botones_sidebar: dict[str, ctk.CTkButton] = {}
+        self._busy = False
+        self._cerrando = False
+        self._preview_img = None
+        self._ultima_carpeta = str(Path.home() / "Pictures")
+        self._cola: queue.Queue | None = None
+
+        self.protocol("WM_DELETE_WINDOW", self._al_cerrar)
+        self._construir_sidebar()
+        self.contenedor = ctk.CTkFrame(self, fg_color="transparent")
+        self.contenedor.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
+        self.contenedor.grid_rowconfigure(0, weight=1)
+        self.contenedor.grid_columnconfigure(0, weight=1)
+        self.mostrar("imprimir")
+        if fotos:
+            self.lista.agregar(fotos)
+            self._actualizar_boton()
+
+    # -- shell -----------------------------------------------------------
+    def _construir_sidebar(self):
+        barra = ctk.CTkFrame(self, width=220, corner_radius=0)
+        barra.grid(row=0, column=0, sticky="nsw")
+        barra.grid_propagate(False)
+        ctk.CTkLabel(
+            barra, text=APP, font=ctk.CTkFont(size=24, weight="bold")
+        ).pack(anchor="w", padx=10, pady=(4, 0))
+        ctk.CTkLabel(
+            barra, text="Xiaomi photo printer", text_color=COLOR_ATENUADO
+        ).pack(anchor="w", padx=10, pady=(0, 10))
+
+        for pid, titulo in (("imprimir", "Imprimir"), ("acerca", "Acerca de")):
+            boton = ctk.CTkButton(
+                barra,
+                text=titulo,
+                anchor="w",
+                fg_color="transparent",
+                text_color=COLOR_TEXTO_TRANSPARENTE,
+                command=lambda pid=pid: self.mostrar(pid),
+            )
+            boton.pack(fill="x", padx=6, pady=1)
+            self._botones_sidebar[pid] = boton
+
+        separador(barra)
+        ctk.CTkLabel(
+            barra,
+            text="Modelo XMKDDYJ01HT\nhannto.printer.basil\nSPP por COM",
+            text_color=COLOR_ATENUADO,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", padx=10)
+
+        switch = ctk.CTkSwitch(barra, text="Modo oscuro", command=self._alternar_tema)
+        if ctk.get_appearance_mode() == "Dark":
+            switch.select()
+        switch.pack(anchor="w", padx=10, pady=(24, 10))
+
+    def mostrar(self, pid):
+        if pid not in self._paginas:
+            frame = ctk.CTkScrollableFrame(self.contenedor)
+            if pid == "imprimir":
+                self._construir_imprimir(frame)
+            else:
+                self._construir_acerca(frame)
+            self._paginas[pid] = frame
+        for key, frame in self._paginas.items():
+            if key == pid:
+                frame.grid(row=0, column=0, sticky="nsew")
+            else:
+                frame.grid_remove()
+        for key, boton in self._botones_sidebar.items():
+            boton.configure(
+                fg_color=("gray75", "gray25") if key == pid else "transparent"
+            )
+
+    def _alternar_tema(self):
+        nuevo = "dark" if ctk.get_appearance_mode() == "Light" else "light"
+        ctk.set_appearance_mode(nuevo)
+
+    # -- page: imprimir --------------------------------------------------
+    def _construir_imprimir(self, frame):
+        ctk.CTkLabel(
+            frame, text="Imprimir fotos", font=ctk.CTkFont(size=22, weight="bold")
+        ).pack(anchor="w", pady=(4, 2))
+        etiqueta_envolvente(
+            frame,
+            "Elegí las fotos, revisá la vista previa y confirmá que hay papel. "
+            "La impresora imprime una por una; si se queda sin papel, el trabajo se corta.",
+        ).pack(fill="x", pady=(0, 10))
+
+        cuerpo = ctk.CTkFrame(frame, fg_color="transparent")
+        cuerpo.pack(fill="both", expand=True)
+        for col in (0, 1):
+            cuerpo.grid_columnconfigure(col, weight=1, uniform="col")
+        cuerpo.grid_rowconfigure(0, weight=1)
+
+        izq = ctk.CTkFrame(cuerpo, fg_color="transparent")
+        izq.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        der = ctk.CTkFrame(cuerpo, fg_color="transparent")
+        der.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+        der.grid_columnconfigure(0, weight=1)
+        der.grid_rowconfigure(0, weight=3)
+        der.grid_rowconfigure(1, weight=1)
+
+        # Fotos
+        caja_fotos = caja_titulada(izq, "Fotos")
+        caja_fotos.pack(fill="x", pady=(0, 8))
+        fila = ctk.CTkFrame(caja_fotos, fg_color="transparent")
+        fila.pack(fill="x", padx=8, pady=(6, 2))
+        ctk.CTkButton(fila, text="Agregar fotos…", command=self._agregar).pack(side="left")
+        ctk.CTkButton(
+            fila,
+            text="Quitar",
+            width=80,
+            fg_color="transparent",
+            border_width=1,
+            text_color=COLOR_TEXTO_TRANSPARENTE,
+            command=self._quitar,
+        ).pack(side="left", padx=4)
+        ctk.CTkButton(
+            fila,
+            text="Vaciar",
+            width=80,
+            fg_color="transparent",
+            border_width=1,
+            text_color=COLOR_TEXTO_TRANSPARENTE,
+            command=self._vaciar,
+        ).pack(side="left")
+
+        self.lista = ListaFotos(caja_fotos, self._al_seleccionar)
+        self.lista.pack(fill="x", padx=8, pady=(2, 8))
+
+        # Opciones
+        caja_opciones = caja_titulada(izq, "Opciones")
+        caja_opciones.pack(fill="x", pady=(0, 0))
+        fila = ctk.CTkFrame(caja_opciones, fg_color="transparent")
+        fila.pack(fill="x", padx=8, pady=(8, 4))
+        ctk.CTkLabel(fila, text="Ajuste:").pack(side="left")
+        self.menu_fit = ctk.CTkOptionMenu(
+            fila, values=["cover", "contain", "stretch"], width=110
+        )
+        self.menu_fit.set("cover")
+        self.menu_fit.pack(side="left", padx=(6, 18))
+        ctk.CTkLabel(fila, text="Copias:").pack(side="left")
+        self.menu_copias = ctk.CTkOptionMenu(
+            fila, values=[str(i) for i in range(1, 10)], width=70
+        )
+        self.menu_copias.set("1")
+        self.menu_copias.pack(side="left", padx=(6, 0))
+
+        self.var_papel = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            caja_opciones,
+            text="Confirmo que hay papel cargado",
+            variable=self.var_papel,
+            command=self._actualizar_boton,
+            text_color=COLOR_AVISO,
+        ).pack(anchor="w", padx=8, pady=(4, 10))
+
+        # Acciones
+        acciones = ctk.CTkFrame(izq, fg_color="transparent")
+        acciones.pack(fill="x", pady=(10, 0))
+        self.btn_imprimir = ctk.CTkButton(
+            acciones, text="Imprimir", command=self._imprimir, state="disabled"
+        )
+        self.btn_imprimir.pack(side="left")
+        self.btn_estado = ctk.CTkButton(
+            acciones,
+            text="Actualizar estado",
+            fg_color="transparent",
+            border_width=1,
+            text_color=COLOR_TEXTO_TRANSPARENTE,
+            command=self._consultar_estado,
+        )
+        self.btn_estado.pack(side="left", padx=(6, 0))
+
+        self.barra = ctk.CTkProgressBar(izq, height=10)
+        self.barra.set(0)
+        self.barra.pack(fill="x", pady=(10, 4))
+        self.lbl_estado = etiqueta_envolvente(
+            izq,
+            "Sin consultar. La bandeja vacía solo se detecta cuando la impresora "
+            "intenta alimentar papel.",
+            text_color=COLOR_ATENUADO,
+        )
+        self.lbl_estado.pack(fill="x")
+
+        # Vista previa
+        caja_prev = caja_titulada(der, "Vista previa")
+        caja_prev.grid(row=0, column=0, sticky="nsew")
+        self.lbl_prev = ctk.CTkLabel(caja_prev, text="(sin foto)", width=360, height=460)
+        self.lbl_prev.pack(fill="both", expand=True, padx=8, pady=(6, 2))
+        self.lbl_prev_info = ctk.CTkLabel(
+            caja_prev, text="", text_color=COLOR_ATENUADO, anchor="w"
+        )
+        self.lbl_prev_info.pack(fill="x", padx=8, pady=(0, 6))
+
+        # Registro
+        caja_log, self._log, self._limpiar_log = crear_log(der, self, height=6)
+        caja_log.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
+
+    # -- page: acerca ----------------------------------------------------
+    def _construir_acerca(self, frame):
+        ctk.CTkLabel(
+            frame, text="Acerca de mizink", font=ctk.CTkFont(size=22, weight="bold")
+        ).pack(anchor="w", pady=(4, 2))
+        etiqueta_envolvente(
+            frame,
+            "GUI local para imprimir fotos en la Xiaomi Mi Portable Photo Printer "
+            "(XMKDDYJ01HT, hannto.printer.basil) sin la app Mi Home. Usa el mismo "
+            "transporte Bluetooth SPP por COM que el CLI.",
+        ).pack(fill="x", pady=(0, 10))
+
+        caja = caja_titulada(frame, "Impresora")
+        caja.pack(fill="x", pady=(0, 8))
+        for clave, valor in (
+            ("Modelo", "XMKDDYJ01HT (ZINK 2×3 pulgadas)"),
+            ("MIoT", "hannto.printer.basil"),
+            ("MAC", "F0:13:C1:2D:74:3F"),
+            ("Transporte", "Bluetooth Classic, SPP sobre el COM saliente"),
+        ):
+            fila = ctk.CTkFrame(caja, fg_color="transparent")
+            fila.pack(fill="x", padx=8, pady=1)
+            ctk.CTkLabel(fila, text=f"{clave}:", width=90, anchor="w").pack(side="left")
+            ctk.CTkLabel(fila, text=valor, anchor="w", text_color=COLOR_ATENUADO).pack(
+                side="left"
+            )
+
+        caja = caja_titulada(frame, "Configuración")
+        caja.pack(fill="x", pady=(0, 8))
+        etiqueta_envolvente(
+            caja,
+            f"Archivo: {_CONFIG_PATH}\n"
+            "El token no se muestra ni se registra. Si falta o es inválido, usá "
+            "«Actualizar estado» para ver el error.",
+            text_color=COLOR_ATENUADO,
+        ).pack(fill="x", padx=8, pady=(4, 4))
+        ctk.CTkButton(
+            caja,
+            text="Abrir carpeta de configuración",
+            fg_color="transparent",
+            border_width=1,
+            text_color=COLOR_TEXTO_TRANSPARENTE,
+            command=self._abrir_config,
+        ).pack(anchor="w", padx=8, pady=(0, 8))
+
+        caja = caja_titulada(frame, "Papel y errores")
+        caja.pack(fill="x", pady=(0, 8))
+        etiqueta_envolvente(
+            caja,
+            "No hay contador de hojas: la impresora solo avisa cuando un trabajo "
+            "intenta alimentar y no encuentra papel (error -7103). El CLI y esta GUI "
+            "cortan el trabajo y muestran el código en vez de esperar al timeout.\n"
+            "Si el pack es nuevo, la primera pasada puede ser la ZINK Smart Sheet "
+            "de calibración; la maneja el firmware, no la app.",
+            text_color=COLOR_ATENUADO,
+        ).pack(fill="x", padx=8, pady=(4, 8))
+
+    def _abrir_config(self):
+        carpeta = _CONFIG_PATH.parent
+        try:
+            carpeta.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(carpeta))  # type: ignore[attr-defined]
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Configuración", str(e))
+
+    # -- file list / preview ---------------------------------------------
+    def _agregar(self):
+        inicial = self._ultima_carpeta if Path(self._ultima_carpeta).is_dir() else None
+        rutas = filedialog.askopenfilenames(
+            title="Elegir fotos", filetypes=_TIPOS_FOTO, initialdir=inicial
+        )
+        if not rutas:
+            return
+        self._ultima_carpeta = str(Path(rutas[0]).parent)
+        self.lista.agregar(rutas)
+        self._log(f"Agregadas {len(rutas)} foto(s).")
+        self._actualizar_boton()
+
+    def _quitar(self):
+        self.lista.quitar()
+        self._actualizar_boton()
+
+    def _vaciar(self):
+        self.lista.vaciar()
+        self._actualizar_boton()
+
+    def _al_seleccionar(self, ruta: Path | None):
+        if ruta is None:
+            self.lbl_prev.configure(image=None, text="(sin foto)")
+            self.lbl_prev_info.configure(text="")
+            self._preview_img = None
+            return
+        try:
+            with Image.open(ruta) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                original = im.size
+                im.thumbnail((360, 460), Image.LANCZOS)
+                self._preview_img = ImageTk.PhotoImage(im)
+            self.lbl_prev.configure(image=self._preview_img, text="")
+            self.lbl_prev_info.configure(
+                text=f"{ruta.name}  ·  {original[0]}×{original[1]} px"
+            )
+        except Exception as e:  # noqa: BLE001
+            self.lbl_prev.configure(image=None, text="(no se pudo abrir)")
+            self.lbl_prev_info.configure(text=str(e))
+            self._preview_img = None
+
+    def _actualizar_boton(self):
+        listo = bool(self.lista.fotos) and bool(self.var_papel.get()) and not self._busy
+        self.btn_imprimir.configure(state="normal" if listo else "disabled")
+
+    # -- printer operations ----------------------------------------------
+    def _resolver(self):
+        try:
+            return resolve_address(), resolve_cipher(), resolve_port()
+        except (SystemExit, Exception) as e:  # noqa: BLE001
+            messagebox.showerror("Configuración", f"No pude leer la configuración:\n{e}")
+            return None
+
+    def _en_hilo(self, trabajo, al_terminar):
+        """Run `trabajo()` off the GUI thread; call `al_terminar(res, err)` on it.
+
+        `after` is never called from the worker: Tk is not thread-safe (same
+        pattern as autoREM's runner.en_hilo, queue + poll).
+        """
+        q: queue.Queue = queue.Queue()
+
+        def worker():
+            try:
+                q.put((trabajo(), None))
+            except Exception as e:  # noqa: BLE001
+                q.put((None, e))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def poll():
+            if self._cerrando:
+                return
+            try:
+                res, err = q.get_nowait()
+            except queue.Empty:
+                self.after(60, poll)
+                return
+            al_terminar(res, err)
+
+        self.after(60, poll)
+
+    def _consultar_estado(self):
+        cfg = self._resolver()
+        if cfg is None:
+            return
+        address, cipher, port = cfg
+        self.btn_estado.configure(state="disabled")
+        self.lbl_estado.configure(text="Consultando estado…", text_color=COLOR_ATENUADO)
+
+        def trabajo():
+            with Printer(address, cipher, port=port) as p:
+                return p.status()
+
+        def listo(status, err):
+            self.btn_estado.configure(state="normal")
+            if err is not None:
+                self._error_estado(err)
+                return
+            self._pintar_estado(status)
+            self._log(f"Estado: {self._texto_estado(status)}")
+
+        self._en_hilo(trabajo, listo)
+
+    def _texto_estado(self, status: dict) -> str:
+        error = status.get("error") or 0
+        return (
+            f"{status.get('category')}/{status.get('sub_category')} · "
+            f"batería {_battery_pct(status)}% · error {error}"
+        )
+
+    def _pintar_estado(self, status: dict):
+        error = status.get("error") or 0
+        self.lbl_estado.configure(
+            text=f"Impresora: {self._texto_estado(status)}",
+            text_color=COLOR_AVISO if error else COLOR_ATENUADO,
+        )
+
+    def _error_estado(self, err):
+        self.lbl_estado.configure(text=f"Error: {err}", text_color=COLOR_ERROR)
+        self._log(f"ERROR: {err}")
+        messagebox.showerror("No pude consultar la impresora", str(err))
+
+    def _imprimir(self):
+        if self._busy:
+            return
+        if not self.lista.fotos:
+            messagebox.showwarning("Sin fotos", "Agregá al menos una foto.")
+            return
+        if not self.var_papel.get():
+            messagebox.showwarning(
+                "Papel",
+                "Marcá «Confirmo que hay papel cargado» antes de imprimir.",
+            )
+            return
+        cfg = self._resolver()
+        if cfg is None:
+            return
+        address, cipher, port = cfg
+        fotos = [str(p) for p in self.lista.fotos]
+        ajuste = self.menu_fit.get()
+        copias = int(self.menu_copias.get())
+
+        self._busy = True
+        self._actualizar_boton()
+        self.btn_estado.configure(state="disabled")
+        self.barra.set(0)
+        self.lbl_estado.configure(text="Conectando…", text_color=COLOR_ATENUADO)
+        self._log("")
+        self._log(f"Imprimiendo {len(fotos)} foto(s) · ajuste={ajuste} · copias={copias}")
+        self._cola = queue.Queue()
+
+        def trabajo():
+            try:
+                with Printer(address, cipher, port=port) as p:
+                    self._cola.put(("estado", p.status()))
+                    jobs = []
+                    for i, foto in enumerate(fotos, 1):
+                        self._cola.put(
+                            ("log", f"[{i}/{len(fotos)}] {Path(foto).name}")
+                        )
+                        jobs.append(
+                            p.print_image(
+                                foto,
+                                copies=copias,
+                                fit=ajuste,
+                                on_progress=lambda a, b: self._cola.put(
+                                    ("prog", (a, b))
+                                ),
+                                on_status=lambda s: self._cola.put(("evento", s)),
+                            )
+                        )
+                self._cola.put(("fin", jobs))
+            except Exception as e:  # noqa: BLE001
+                self._cola.put(("err", e))
+
+        threading.Thread(target=trabajo, daemon=True).start()
+        self._poll_impresion()
+
+    def _poll_impresion(self):
+        if self._cerrando:
+            return
+        try:
+            while True:
+                tipo, carga = self._cola.get_nowait()
+                if tipo == "log":
+                    self._log(carga)
+                elif tipo == "prog":
+                    actual, total = carga
+                    self.barra.set(actual / total if total else 0)
+                    self.lbl_estado.configure(text=f"Enviando {actual}/{total}")
+                elif tipo == "estado":
+                    self._pintar_estado(carga)
+                elif tipo == "evento":
+                    self._evento(carga)
+                elif tipo == "fin":
+                    self._fin_impresion(carga)
+                    return
+                elif tipo == "err":
+                    self._error_impresion(carga)
+                    return
+        except queue.Empty:
+            pass
+        self.after(80, self._poll_impresion)
+
+    def _evento(self, status: dict):
+        if "event" in status:
+            evento = status.get("event", {})
+            self._log(f"evento: {evento.get('method', '?')}")
+            return
+        self._pintar_estado(status)
+        error = status.get("error") or 0
+        if error:
+            self._log(f"  {self._texto_estado(status)}")
+
+    def _fin_impresion(self, jobs):
+        self._busy = False
+        self._actualizar_boton()
+        self.btn_estado.configure(state="normal")
+        self.barra.set(1.0)
+        self.lbl_estado.configure(
+            text=f"Listo. job_id(s)={jobs}", text_color=COLOR_OK
+        )
+        self._log(f"OK job_id(s)={jobs}")
+        messagebox.showinfo("Listo", f"Trabajo(s) enviado(s): {jobs}")
+
+    def _error_impresion(self, err):
+        self._busy = False
+        self._actualizar_boton()
+        self.btn_estado.configure(state="normal")
+        self.barra.set(0)
+        self.lbl_estado.configure(text=f"Error: {err}", text_color=COLOR_ERROR)
+        self._log(f"ERROR: {err}")
+        messagebox.showerror("Error al imprimir", str(err))
+
+    def _al_cerrar(self):
+        if self._busy and not messagebox.askyesno(
+            "Impresión en curso",
+            "¿Cerrar igual? El trabajo puede quedar a medias.",
+            icon="warning",
+            default="no",
+        ):
+            return
+        self._cerrando = True
+        self.destroy()
+
+
+def main():
+    ctk.set_appearance_mode("light")
+    ctk.set_default_color_theme("blue")
+    fotos = [arg for arg in sys.argv[1:] if Path(arg).is_file()]
+    App(fotos=fotos).mainloop()
+
+
+if __name__ == "__main__":
+    main()

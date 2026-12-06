@@ -25,9 +25,11 @@ dependencies = [
 
 [project.optional-dependencies]
 macos = ["pyobjc-framework-IOBluetooth>=9"]
+gui = ["customtkinter>=5.2"]
 
 [project.scripts]
 mizink = "mizink.cli:main"
+mizink-gui = "mizink.gui:main"
 
 [project.urls]
 Homepage = "https://github.com/fliptheweb/mi-portable-photo-printer"

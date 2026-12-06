@@ -21,6 +21,7 @@ of a phone-only gadget. [Protocol](docs/PROTOCOL.md) and encryption were reverse
 mizink status                 # battery, state, firmware
 mizink print photo.jpg        # resize any image to 1040×1560 and print
 mizink print a.jpg b.jpg      # print several in sequence (queued one at a time)
+mizink-gui                    # optional desktop GUI (customtkinter)
 ```
 
 ## Idle shutdown
@@ -46,8 +47,25 @@ pip install ".[macos]"
 ```
 
 > [!IMPORTANT]
-> Tested on macOS only, with one printer (`hannto.printer.basil`). Other platforms need an
-> RFCOMM transport shim - see [Protocol](docs/PROTOCOL.md).
+> Upstream is macOS-only. This fork adds a `pyserial` transport for Windows (outgoing SPP COM)
+> and Linux (`/dev/rfcomm0`), validated on a `hannto.printer.basil` (XMKDDYJ01HT). See
+> [Protocol](docs/PROTOCOL.md).
+
+## Windows GUI
+
+The fork ships a local **customtkinter** GUI for picking photos, previewing them and printing:
+
+```powershell
+pip install -e ".[gui]"
+mizink-gui
+# or: python -m mizink.gui [photo.jpg ...]
+```
+
+- Add/remove photos, preview, `cover` / `contain` / `stretch`, copies.
+- The **“Confirmo que hay papel cargado”** checkbox must be ticked before **Imprimir**.
+- Shows the printer state/battery and a live log; stops on a printer error (`-7103` = no paper).
+- There is **no paper-remaining counter**: the printer only reports an error when a job tries to
+  feed an empty tray.
 
 ## Setup
 
