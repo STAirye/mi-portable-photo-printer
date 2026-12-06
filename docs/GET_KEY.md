@@ -48,5 +48,5 @@ token (RC4 key recovery from a keystream is not feasible), but you don't need it
 `~/.config/mizink/config.json`:
 
 ```json
-{ "address": "F0:13:C1:3F:63:94", "token": "your24hextoken0000000000" }
+{ "address": "AA:BB:CC:DD:EE:FF", "token": "your24hextoken0000000000" }
 ```

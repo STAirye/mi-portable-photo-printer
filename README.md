@@ -175,7 +175,7 @@ miio token. You need yours; there is no shared or default key.
    `~/.config/mizink/config.json` (see `config.example.json`).
 
 ```bash
-mizink --address F0:13:C1:3F:63:94 --token <token> status
+mizink --address AA:BB:CC:DD:EE:FF --token <token> status
 mizink print birthday.jpg
 ```
 
@@ -207,7 +207,7 @@ macOS without the `test` extra), so the rest of the suite still runs.
 ```python
 from mizink import Printer, Cipher
 
-with Printer("F0:13:C1:3F:63:94", Cipher.from_token("<token>")) as p:
+with Printer("AA:BB:CC:DD:EE:FF", Cipher.from_token("<token>")) as p:
     p.print_image("photo.jpg")
 ```
 

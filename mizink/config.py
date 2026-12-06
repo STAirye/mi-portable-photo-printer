@@ -3,7 +3,7 @@
 Precedence: explicit argument > environment variable > config file. The config file is
 `$MIZINK_CONFIG` or `~/.config/mizink/config.json`::
 
-    {"address": "F0:13:C1:3F:63:94", "token": "0123...."}
+    {"address": "AA:BB:CC:DD:EE:FF", "token": "0123...."}
 
 `token` is your printer's 12-byte miio token (24 hex chars); alternatively `keystream_file`
 points to a file of >=928 raw keystream bytes recovered from a capture. Never commit either.
