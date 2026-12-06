@@ -89,7 +89,7 @@ mizink-gui
   resumes automatically when paper is reloaded, possibly outside the GUI: adjust the counter
   afterwards (“Ajustar…” or the pending-sheet question in “Nuevo sobre…”).
 - If the loaded photos (times copies) need more sheets than the counter has, a **non-blocking
-  amber banner** appears at the top: “Las fotos cargadas necesitan N hojas y quedan M. ¿Querés
+  amber banner** appears at the top: “Las fotos cargadas necesitan N hojas y quedan M. ¿Quieres
   ajustar las fotos cargadas?”, with an **Ajustar** button that removes the last photos until
   they fit. Printing is not blocked.
 - The queue is **app-side**: the GUI sends one photo at a time and waits for it. **Cancelar cola**

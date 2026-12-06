@@ -338,7 +338,7 @@ class App(ctk.CTk):
         ).pack(anchor="w", pady=(4, 2))
         etiqueta_envolvente(
             frame,
-            "Elegí las fotos, revisá la vista previa y confirmá que hay papel. "
+            "Elige las fotos, revisa la vista previa y confirma que hay papel. "
             "La impresora imprime una por una; si se queda sin papel, el trabajo se corta.",
         ).pack(fill="x", pady=(0, 10))
 
@@ -568,7 +568,7 @@ class App(ctk.CTk):
         etiqueta_envolvente(
             caja,
             f"Archivo: {_config_display()}\n"
-            "El token no se muestra ni se registra. Si falta o es inválido, usá "
+            "El token no se muestra ni se registra. Si falta o es inválido, usa "
             "«Actualizar estado» para ver el error.",
             text_color=COLOR_ATENUADO,
         ).pack(fill="x", padx=8, pady=(4, 4))
@@ -639,8 +639,8 @@ class App(ctk.CTk):
             "No hay contador de hojas: la impresora solo avisa cuando un trabajo "
             "intenta alimentar y no encuentra papel (error -7101 en esta unidad; "
             "-7103/-7105 en la familia Pro). El CLI y esta GUI cortan el trabajo y "
-            "muestran el código en vez de esperar al timeout.\n"
-            "Si el pack es nuevo, la primera pasada puede ser la ZINK Smart Sheet "
+            "muestran el código en vez de esperar a que venza el tiempo de espera.\n"
+            "Si el paquete es nuevo, la primera pasada puede ser la ZINK Smart Sheet "
             "de calibración; la maneja el firmware, no la app.",
             text_color=COLOR_ATENUADO,
         ).pack(fill="x", padx=8, pady=(4, 8))
@@ -820,7 +820,7 @@ class App(ctk.CTk):
                     self.lbl_banner.configure(
                         text=(
                             "No quedan hojas en bandeja. "
-                            "Cargá un sobre nuevo para seguir imprimiendo."
+                            "Carga un sobre nuevo para seguir imprimiendo."
                         )
                     )
                     self.btn_banner.configure(
@@ -836,7 +836,7 @@ class App(ctk.CTk):
                         text=(
                             f"Las fotos cargadas necesitan {necesarias} hojas{detalle} "
                             f"y quedan {self.paper_remaining}. "
-                            "¿Querés ajustar las fotos cargadas?"
+                            "¿Quieres ajustar las fotos cargadas?"
                         )
                     )
                     self.btn_banner.configure(
@@ -860,7 +860,7 @@ class App(ctk.CTk):
             messagebox.showwarning(
                 "Ajustar fotos",
                 f"Con {copias} copia(s) no entra ninguna foto en "
-                f"{self.paper_remaining} hojas. Bajá las copias o cargá un sobre nuevo.",
+                f"{self.paper_remaining} hojas. Baja las copias o carga un sobre nuevo.",
             )
             return
         sobrantes = len(self.lista.fotos) - max_fotos
@@ -1006,12 +1006,12 @@ class App(ctk.CTk):
         if self._busy:
             return
         if not self.lista.fotos:
-            messagebox.showwarning("Sin fotos", "Agregá al menos una foto.")
+            messagebox.showwarning("Sin fotos", "Agrega al menos una foto.")
             return
         if not self.var_papel.get():
             messagebox.showwarning(
                 "Papel",
-                "Marcá «Confirmo que hay papel cargado» antes de imprimir.",
+                "Marca «Confirmo que hay papel cargado» antes de imprimir.",
             )
             return
         cfg = self._resolver()
@@ -1184,7 +1184,7 @@ class App(ctk.CTk):
             self._paper_pending = True
             self._log(
                 "  (sin papel: el trabajo puede reanudarse al recargar; "
-                "después ajustá el contador con «Ajustar…»)"
+                "después ajusta el contador con «Ajustar…»)"
             )
         self._actualizar_boton()
         self.btn_estado.configure(state="normal")
@@ -1227,9 +1227,9 @@ def _instancia_unica():
         messagebox.showwarning(
             "mizink",
             "Ya hay una ventana de mizink abierta.\n\n"
-            "El puerto COM3 solo admite una conexión a la vez. Cerrá la otra "
-            "ventana (o terminá mizink-gui.exe desde el Administrador de tareas) "
-            "y volvé a abrir esta.",
+            "El puerto COM3 solo admite una conexión a la vez. Cierra la otra "
+            "ventana (o termina mizink-gui.exe desde el Administrador de tareas) "
+            "y vuelve a abrir esta.",
         )
         return False
     return True
