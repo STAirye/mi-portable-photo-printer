@@ -46,7 +46,6 @@ class RpcError(PrinterError):
 _PRINT_JOB_HINTS = {
     ERR_NOT_READY: "printer not ready: check paper, cover, battery/power, wait "
                    "for the current job, or let it cool after many prints",
-    ERR_BUSY: "printer busy",
 }
 
 
@@ -249,18 +248,6 @@ class Printer:
             "tmd_code": params.get("TMD_code"),
             "did": params.get("did"),
         }
-
-    def keep_alive(self, interval: float = 30.0, on_status=None) -> None:
-        """Hold the connection open and keep the printer awake (Ctrl+C to stop).
-
-        Pinging status alone does NOT stop the printer's ~10-min idle auto-off; only the
-        `retime` method resets that off-timer. So each cycle we send `retime` (resets the
-        timer) and then read status (for battery/state and link liveness).
-        """
-        def ping():
-            self.rpc("retime", [])
-            return self.status()
-        self.conn.keep_alive(ping, interval=interval, on_status=on_status)
 
     def _send_file(self, job_id: int, data: bytes, on_progress=None):
         total = math.ceil(len(data) / CHUNK)

@@ -225,14 +225,6 @@ class ConnectionTests(unittest.TestCase):
         self.assertFalse(conn.is_open)
         self.assertFalse(fake.is_open)
 
-    def test_on_data_callback_receives_bytes(self):
-        seen = []
-        conn = ts.Connection("AA:BB:CC:DD:EE:FF", on_data=seen.append, port="COM_TEST")
-        conn.open()
-        FakeSerial.instances[-1].feed(b"xy")
-        conn.pump(0.02)
-        self.assertEqual(seen, [b"xy"])
-
     def test_write_before_open_raises(self):
         conn = ts.Connection("AA:BB:CC:DD:EE:FF", port="COM_TEST")
         with self.assertRaises(ConnectionError):

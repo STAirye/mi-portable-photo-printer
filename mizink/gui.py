@@ -65,7 +65,6 @@ _PREFS_PATH = Path(
 )
 GITHUB_FORK = "https://github.com/STAirye/mi-portable-photo-printer"
 GITHUB_UPSTREAM = "https://github.com/fliptheweb/mi-portable-photo-printer"
-_LICENSE_FILES = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")
 _PATRON_FOTOS = "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff"
 
 
@@ -322,7 +321,6 @@ class App(ctk.CTk):
         # while a status query or a print needs it.
         self._ka_activo = False
         self._ka_pausa = threading.Event()
-        self._ka_espera = threading.Event()
         self._ka_cola: queue.Queue = queue.Queue()
         self._ka_hilo: threading.Thread | None = None
         self._ka_cfg: tuple | None = None
@@ -765,19 +763,14 @@ class App(ctk.CTk):
         ).pack(fill="x", padx=8, pady=(0, 6))
 
         # Registro
-        caja_log, log_fn, limpiar_fn = crear_log(der, self, height=6)
+        caja_log, log_fn, _ = crear_log(der, self, height=6)
         caja_log.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
 
         def log(msg=""):
             self._log_lineas.append(str(msg))
             log_fn(msg)
 
-        def limpiar():
-            self._log_lineas.clear()
-            limpiar_fn()
-
         self._log = log
-        self._limpiar_log = limpiar
         for linea in list(self._log_lineas):
             log_fn(linea)
 
@@ -1229,10 +1222,10 @@ class App(ctk.CTk):
         """
         while not self._cerrando:
             if not self._ka_activo or self._ka_cfg is None or self._ka_pausa.is_set():
-                self._ka_espera.wait(0.2)
+                time.sleep(0.2)
                 continue
             if not self._puerto_lock.acquire(timeout=0.5):
-                self._ka_espera.wait(0.2)
+                time.sleep(0.2)
                 continue
             address, cipher, port = self._ka_cfg
             try:
@@ -1259,12 +1252,12 @@ class App(ctk.CTk):
                 self._puerto_lock.release()
 
     def _esperar_ka(self, segundos: float):
-        """Wait, waking up as soon as keepalive is stopped, paused or closing."""
+        """Poll for stop/pause/close, waking within ~0.2 s."""
         fin = time.monotonic() + segundos
         while time.monotonic() < fin:
             if self._cerrando or not self._ka_activo or self._ka_pausa.is_set():
                 return
-            self._ka_espera.wait(0.2)
+            time.sleep(0.2)
 
     def _poll_keepalive(self):
         if self._cerrando:

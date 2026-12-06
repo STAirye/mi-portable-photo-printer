@@ -1,7 +1,7 @@
 """Bluetooth Classic transport for macOS via IOBluetooth (pyobjc).
 
 The printer speaks the Hannto protocol over RFCOMM channel 1 (Serial Port Profile).
-An idle link is dropped by the printer after ~15 s, so `Connection.keep_alive` pings it.
+An idle link is dropped by the printer after ~15 s.
 
 Linux/Windows are not implemented here; on those platforms bind an RFCOMM serial port
 (`rfcomm bind` / an outgoing COM port) and swap this module for a pyserial one — the
@@ -52,14 +52,13 @@ class _Delegate(NSObject):
 class Connection:
     """An open RFCOMM channel to the printer. Use as a context manager."""
 
-    def __init__(self, address: str, on_data=None, verbose: bool = False,
+    def __init__(self, address: str, verbose: bool = False,
                  port: str | None = None):
         # `port` is accepted for parity with the serial transport and ignored here:
         # macOS opens RFCOMM channel 1 directly by device address.
         # IOBluetooth wants a dash-separated address.
         self.address = address.replace(":", "-").lower()
         self.verbose = verbose
-        self._external_sink = on_data
         self._rx = bytearray()
         self._dev = None
         self._chan = None
@@ -101,8 +100,6 @@ class Connection:
     # -- io --------------------------------------------------------------
     def _sink(self, data: bytes):
         self._rx.extend(data)
-        if self._external_sink:
-            self._external_sink(data)
 
     def write(self, frame: bytes) -> None:
         if self._chan is None:
@@ -116,20 +113,3 @@ class Connection:
 
     def pump(self, seconds: float) -> None:
         _pump(seconds)
-
-    def keep_alive(self, ping, interval: float = 5.0, on_status=None) -> None:
-        """Block forever, sending `ping()` every `interval` seconds so the link stays up.
-
-        `ping` should send a status frame and return the decoded reply (or None).
-        Ctrl+C to stop. Raises if the channel drops (the caller may reconnect).
-        """
-        last = 0.0
-        while self.is_open:
-            self.pump(0.2)
-            now = time.time()
-            if now - last >= interval:
-                last = now
-                reply = ping()
-                if on_status:
-                    on_status(reply)
-        raise ConnectionError("link dropped")

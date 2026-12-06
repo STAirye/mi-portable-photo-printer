@@ -21,7 +21,6 @@ Frame layout (22 + body bytes)::
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 
 HEAD = TAIL = 0x7E
@@ -29,12 +28,10 @@ VERSION = 0x64
 
 CH_JSON = 1
 CH_FILE = 2
-CH_AUTH = 255
 
 REQUEST = 6
 RESPONSE = 7
 
-ENC_BINARY = 1
 ENC_HEX = 2
 ENC_JSON = 3
 

@@ -5,7 +5,7 @@ Windows exposes the paired SPP service as an outgoing COM port; Linux exposes it
 ``/dev/rfcomm0`` after ``rfcomm bind``. Either way this module only moves bytes:
 framing, encryption and the print lifecycle live above it.
 
-An idle link is dropped by the printer after ~15 s, so ``Connection.keep_alive`` pings it.
+An idle link is dropped by the printer after ~15 s.
 """
 
 from __future__ import annotations
@@ -84,12 +84,11 @@ def find_spp_port(mac: str) -> str:
 class Connection:
     """An open serial link to the printer. Use as a context manager."""
 
-    def __init__(self, address: str, on_data=None, verbose: bool = False,
+    def __init__(self, address: str, verbose: bool = False,
                  port: str | None = None):
         self.address = address
         self.port = port or os.environ.get("MIZINK_PORT") or None
         self.verbose = verbose
-        self._external_sink = on_data
         self._rx = bytearray()
         self._ser: serial.Serial | None = None
         self._lost = False
@@ -157,8 +156,6 @@ class Connection:
         if not data:
             return
         self._rx.extend(data)
-        if self._external_sink:
-            self._external_sink(data)
 
     def write(self, frame: bytes) -> None:
         if self._ser is None or not self.is_open:
@@ -210,16 +207,3 @@ class Connection:
             if remaining <= 0:
                 return
             time.sleep(min(0.005, remaining))
-
-    def keep_alive(self, ping, interval: float = 5.0, on_status=None) -> None:
-        """Block while the link is up, sending ``ping()`` every ``interval`` seconds."""
-        last = 0.0
-        while self.is_open:
-            self.pump(0.2)
-            now = time.monotonic()
-            if now - last >= interval:
-                last = now
-                reply = ping()
-                if on_status:
-                    on_status(reply)
-        raise ConnectionError("link dropped")
