@@ -20,6 +20,7 @@ from .crypto import Cipher
 ENV_ADDRESS = "MIZINK_ADDRESS"
 ENV_TOKEN = "MIZINK_TOKEN"
 ENV_KEYSTREAM = "MIZINK_KEYSTREAM"
+ENV_PORT = "MIZINK_PORT"
 
 
 def _config_path() -> Path:
@@ -42,6 +43,11 @@ def resolve_address(cli_address: str | None = None) -> str:
     if not addr:
         raise SystemExit("no printer address: pass --address, set MIZINK_ADDRESS, or add it to the config file")
     return addr
+
+
+def resolve_port(cli_port: str | None = None) -> str | None:
+    """Serial port override for the Windows/Linux transport (else discovered from the MAC)."""
+    return cli_port or os.environ.get(ENV_PORT) or _load_file().get("port") or None
 
 
 def resolve_cipher(cli_token: str | None = None, cli_keystream: str | None = None) -> Cipher:

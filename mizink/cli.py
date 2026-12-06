@@ -7,7 +7,7 @@ import sys
 import time
 
 from . import __version__
-from .config import resolve_address, resolve_cipher
+from .config import resolve_address, resolve_cipher, resolve_port
 from .printer import Printer
 
 
@@ -15,6 +15,7 @@ def _common(ap):
     ap.add_argument("--address", help="printer MAC (else MIZINK_ADDRESS / config file)")
     ap.add_argument("--token", help="printer miio token, 24 hex chars (see docs/GET_KEY.md)")
     ap.add_argument("--keystream", help="path to a recovered keystream file (alternative to --token)")
+    ap.add_argument("--port", help="serial port override, e.g. COM7 (else discovered from the MAC)")
     ap.add_argument("-v", "--verbose", action="store_true")
 
 
@@ -22,7 +23,8 @@ def _open(a) -> Printer:
     # Return an unconnected Printer; callers use `with _open(a) as p:` which connects
     # via __enter__. (Connecting here too would open ch1 twice and orphan the live one.)
     cipher = resolve_cipher(a.token, a.keystream)
-    return Printer(resolve_address(a.address), cipher, verbose=a.verbose)
+    return Printer(resolve_address(a.address), cipher, verbose=a.verbose,
+                   port=resolve_port(a.port))
 
 
 def cmd_status(a):

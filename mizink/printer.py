@@ -28,10 +28,12 @@ class Printer:
     cipher: a `mizink.crypto.Cipher` built from your token or a captured keystream.
     """
 
-    def __init__(self, address: str, cipher: Cipher, verbose: bool = False):
+    def __init__(self, address: str, cipher: Cipher, verbose: bool = False,
+                 port: str | None = None):
         self.address = address
         self.cipher = cipher
         self.verbose = verbose
+        self.port = port
         self._sn = 0
         self._frames: list = []
         self._buf = bytearray()
@@ -41,7 +43,7 @@ class Printer:
 
     # -- connection ------------------------------------------------------
     def connect(self) -> "Printer":
-        self.conn = Connection(self.address, verbose=self.verbose)
+        self.conn = Connection(self.address, verbose=self.verbose, port=self.port)
         self.conn.open()
         return self
 
