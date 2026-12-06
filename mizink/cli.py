@@ -29,16 +29,21 @@ def _open(a) -> Printer:
 
 
 def _battery_pct(status: dict):
-    """`battery` is a status code on some firmware; `battery_pct` is the percentage."""
-    value = status.get("battery_pct")
-    return value if value is not None else status.get("battery")
+    """The percentage; `battery` is a status code on this firmware, never a %."""
+    return status.get("battery_pct")
+
+
+def _battery_display(status: dict) -> str:
+    """`87%` or `unknown` — never a status code masquerading as a percentage."""
+    pct = _battery_pct(status)
+    return f"{pct}%" if pct is not None else "unknown"
 
 
 def cmd_status(a):
     with _open(a) as p:
         st = p.status()
         print(f"category   : {st.get('category')} / {st.get('sub_category')}")
-        print(f"battery    : {_battery_pct(st)}%")
+        print(f"battery    : {_battery_display(st)}")
         print(f"error      : {st.get('error')}")
 
 
@@ -60,7 +65,7 @@ def cmd_print(a):
         sys.exit(f"error: images not found: {', '.join(missing)}")
     with _open(a) as p:
         st = p.status()
-        print(f"printer: {st.get('category')}/{st.get('sub_category')}, battery {_battery_pct(st)}%")
+        print(f"printer: {st.get('category')}/{st.get('sub_category')}, battery {_battery_display(st)}")
 
         def prog(i, n):
             if i % 40 == 0 or i == n:
@@ -120,11 +125,11 @@ def cmd_keepalive(a):
                 while not paused():
                     p.rpc("retime", [])          # reset the ~10-min idle auto-off timer
                     st = p.status()
-                    pct = _battery_pct(st)
+                    pct = _battery_display(st)
                     if pct != last:
                         last = pct
                         print(time.strftime('%H:%M:%S'), st.get("category"),
-                              pct, "%", flush=True)
+                              pct, flush=True)
                     end = time.monotonic() + a.interval
                     while time.monotonic() < end and p.conn.is_open and not paused():
                         p.conn.pump(0.2)

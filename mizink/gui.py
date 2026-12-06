@@ -138,8 +138,13 @@ def crear_log(parent, root, height=7, titulo=None):
 
 
 def _battery_pct(status: dict):
-    value = status.get("battery_pct")
-    return value if value is not None else status.get("battery")
+    return status.get("battery_pct")
+
+
+def _battery_display(status: dict) -> str:
+    """`87%` or the localized 'unknown' — never a status code as a percentage."""
+    pct = _battery_pct(status)
+    return f"{pct}%" if pct is not None else tr("battery_unknown")
 
 
 def _repo_file(name: str) -> Path:
@@ -1296,7 +1301,8 @@ class App(ctk.CTk):
     def _texto_keepalive(self, status: dict) -> str:
         status = status if isinstance(status, dict) else {}
         return tr(
-            "ka_active", pct=_battery_pct(status), error=status.get("error") or 0
+            "ka_active", bateria=_battery_display(status),
+            error=status.get("error") or 0
         )
 
     def _set_ka_estado(self, texto: str, color=None):
@@ -1461,7 +1467,7 @@ class App(ctk.CTk):
             "status_text",
             categoria=status.get("category"),
             subcategoria=status.get("sub_category"),
-            pct=_battery_pct(status),
+            bateria=_battery_display(status),
             error=error,
         )
 

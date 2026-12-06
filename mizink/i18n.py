@@ -84,7 +84,7 @@ _CATALOG: dict[str, dict[str, str]] = {
             "se descargará mucho más rápido."
         ),
         "ka_connecting": "Keepalive: conectando…",
-        "ka_active": "Keepalive activo · batería {pct}% · error {error}",
+        "ka_active": "Keepalive activo · batería {bateria} · error {error}",
         "ka_stopped": "Keepalive apagado.",
         "ka_error": "Keepalive: {error}",
         "ka_started_log": "Keepalive activado (cada {intervalo} s). Consume batería.",
@@ -172,7 +172,8 @@ _CATALOG: dict[str, dict[str, str]] = {
         # -- status ------------------------------------------------------
         "status_checking": "Consultando estado…",
         "status_prefix": "Impresora: {estado}",
-        "status_text": "{categoria}/{subcategoria} · batería {pct}% · error {error}",
+        "status_text": "{categoria}/{subcategoria} · batería {bateria} · error {error}",
+        "battery_unknown": "desconocida",
         "status_error": "Error: {error}",
         "status_error_title": "No pude consultar la impresora",
         "startup_title": "Sin respuesta",
@@ -293,7 +294,7 @@ _CATALOG: dict[str, dict[str, str]] = {
             "much faster."
         ),
         "ka_connecting": "Keepalive: connecting…",
-        "ka_active": "Keepalive active · battery {pct}% · error {error}",
+        "ka_active": "Keepalive active · battery {bateria} · error {error}",
         "ka_stopped": "Keepalive off.",
         "ka_error": "Keepalive: {error}",
         "ka_started_log": "Keepalive on (every {intervalo} s). This drains the battery.",
@@ -381,7 +382,8 @@ _CATALOG: dict[str, dict[str, str]] = {
         # -- status ------------------------------------------------------
         "status_checking": "Checking status…",
         "status_prefix": "Printer: {estado}",
-        "status_text": "{categoria}/{subcategoria} · battery {pct}% · error {error}",
+        "status_text": "{categoria}/{subcategoria} · battery {bateria} · error {error}",
+        "battery_unknown": "unknown",
         "status_error": "Error: {error}",
         "status_error_title": "Could not query the printer",
         "startup_title": "No response",

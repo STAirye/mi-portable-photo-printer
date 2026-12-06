@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from mizink.cli import _battery_pct, main
+from mizink.cli import _battery_display, _battery_pct, main
 from mizink.printer import PrinterError
 
 
@@ -17,8 +17,13 @@ class BatteryTests(unittest.TestCase):
         # Firmware 1.1.4_0106 returns battery=3 (a status code) and battery_pct=87.
         self.assertEqual(_battery_pct({"battery": 3, "battery_pct": 87}), 87)
 
-    def test_falls_back_to_battery(self):
-        self.assertEqual(_battery_pct({"battery": 55}), 55)
+    def test_missing_battery_pct_returns_none(self):
+        # `battery` is a status code on this firmware, never a percentage (F-21).
+        self.assertIsNone(_battery_pct({"battery": 55}))
+
+    def test_display_shows_percent_or_unknown(self):
+        self.assertEqual(_battery_display({"battery_pct": 87}), "87%")
+        self.assertEqual(_battery_display({"battery": 3}), "unknown")
 
 
 class CliErrorPathTests(unittest.TestCase):
