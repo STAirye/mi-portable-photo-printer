@@ -153,6 +153,18 @@ class ListaFotos(ctk.CTkFrame):
         self._render()
         self._notificar()
 
+    def recortar(self, cantidad: int):
+        """Drop the last `cantidad` photos (used by the paper-count warning)."""
+        if cantidad <= 0 or not self.fotos:
+            return
+        del self.fotos[-cantidad:]
+        if not self.fotos:
+            self.sel = None
+        elif self.sel is not None:
+            self.sel = min(self.sel, len(self.fotos) - 1)
+        self._render()
+        self._notificar()
+
     def seleccionar(self, indice):
         if not 0 <= indice < len(self.fotos):
             return
@@ -226,6 +238,7 @@ class App(ctk.CTk):
         self.paper_remaining = self._pref_int(prefs.get("paper_remaining"))
         self._sheets_job = 0
         self._paper_pending = False
+        self._banner_visible = False
 
         self.protocol("WM_DELETE_WINDOW", self._al_cerrar)
         self._construir_sidebar()
@@ -237,6 +250,7 @@ class App(ctk.CTk):
         if fotos:
             self.lista.agregar(fotos)
             self._actualizar_boton()
+            self._actualizar_banner_papel()
 
     # -- shell -----------------------------------------------------------
     def _construir_sidebar(self):
@@ -309,8 +323,26 @@ class App(ctk.CTk):
             "La impresora imprime una por una; si se queda sin papel, el trabajo se corta.",
         ).pack(fill="x", pady=(0, 10))
 
+        # Non-blocking warning: more photos loaded than sheets left. Lives at
+        # the top of the page so a long photo list cannot hide it.
+        self.banner_fotos = ctk.CTkFrame(
+            frame, fg_color=("#FCF0DA", "#33280F"), corner_radius=6
+        )
+        self.lbl_banner = etiqueta_envolvente(
+            self.banner_fotos, "", text_color=COLOR_AVISO
+        )
+        self.lbl_banner.pack(side="left", fill="x", expand=True, padx=8, pady=6)
+        ctk.CTkButton(
+            self.banner_fotos,
+            text="Ajustar",
+            width=90,
+            command=self._ajustar_fotos_sobrantes,
+        ).pack(side="right", padx=8, pady=6)
+        self.banner_fotos.pack_forget()
+
         cuerpo = ctk.CTkFrame(frame, fg_color="transparent")
         cuerpo.pack(fill="both", expand=True)
+        self._cuerpo = cuerpo
         for col in (0, 1):
             cuerpo.grid_columnconfigure(col, weight=1, uniform="col")
         cuerpo.grid_rowconfigure(0, weight=1)
@@ -372,7 +404,10 @@ class App(ctk.CTk):
         self.menu_fit.pack(side="left", padx=(6, 18))
         ctk.CTkLabel(fila, text="Copias:").pack(side="left")
         self.menu_copias = ctk.CTkOptionMenu(
-            fila, values=[str(i) for i in range(1, 10)], width=70
+            fila,
+            values=[str(i) for i in range(1, 10)],
+            width=70,
+            command=lambda _value: self._actualizar_banner_papel(),
         )
         self.menu_copias.set("1")
         self.menu_copias.pack(side="left", padx=(6, 0))
@@ -406,6 +441,7 @@ class App(ctk.CTk):
         )
         self.lbl_papel.pack(fill="x", padx=8, pady=(0, 8))
         self._pintar_papel()
+        self._actualizar_banner_papel()
 
         # Acciones
         acciones = ctk.CTkFrame(izq, fg_color="transparent")
@@ -541,14 +577,17 @@ class App(ctk.CTk):
         self.lista.agregar(rutas)
         self._log(f"Agregadas {len(rutas)} foto(s).")
         self._actualizar_boton()
+        self._actualizar_banner_papel()
 
     def _quitar(self):
         self.lista.quitar()
         self._actualizar_boton()
+        self._actualizar_banner_papel()
 
     def _vaciar(self):
         self.lista.vaciar()
         self._actualizar_boton()
+        self._actualizar_banner_papel()
 
     def _al_seleccionar(self, ruta: Path | None):
         self._foto_actual = ruta
@@ -633,6 +672,7 @@ class App(ctk.CTk):
         self.paper_remaining = restantes
         self._guardar_prefs()
         self._pintar_papel()
+        self._actualizar_banner_papel()
 
     def _ajustar_papel(self):
         restantes = simpledialog.askinteger(
@@ -650,6 +690,70 @@ class App(ctk.CTk):
         self._paper_pending = False
         self._guardar_prefs()
         self._pintar_papel()
+        self._actualizar_banner_papel()
+
+    def _copias(self) -> int:
+        try:
+            return max(1, int(self.menu_copias.get()))
+        except (TypeError, ValueError):
+            return 1
+
+    def _actualizar_banner_papel(self):
+        """Non-blocking notice when more photos are loaded than sheets remain."""
+        if not hasattr(self, "banner_fotos"):
+            return
+        copias = self._copias()
+        necesarias = len(self.lista.fotos) * copias
+        if self.paper_total <= 0 or not self.lista.fotos:
+            mostrar = False
+        else:
+            mostrar = necesarias > self.paper_remaining
+            if mostrar:
+                detalle = (
+                    f" ({len(self.lista.fotos)} fotos × {copias} copias)"
+                    if copias > 1
+                    else ""
+                )
+                self.lbl_banner.configure(
+                    text=(
+                        f"Las fotos cargadas necesitan {necesarias} hojas{detalle} "
+                        f"y quedan {self.paper_remaining}. "
+                        "¿Querés ajustar las fotos cargadas?"
+                    )
+                )
+        if mostrar and not self._banner_visible:
+            self.banner_fotos.pack(
+                fill="x", pady=(0, 8), before=getattr(self, "_cuerpo", None)
+            )
+            self._banner_visible = True
+        elif not mostrar and self._banner_visible:
+            self.banner_fotos.pack_forget()
+            self._banner_visible = False
+
+    def _ajustar_fotos_sobrantes(self):
+        copias = self._copias()
+        max_fotos = self.paper_remaining // copias
+        if max_fotos < 1:
+            messagebox.showwarning(
+                "Ajustar fotos",
+                f"Con {copias} copia(s) no entra ninguna foto en "
+                f"{self.paper_remaining} hojas. Bajá las copias o cargá un sobre nuevo.",
+            )
+            return
+        sobrantes = len(self.lista.fotos) - max_fotos
+        if sobrantes <= 0:
+            self._actualizar_banner_papel()
+            return
+        mensaje = (
+            f"¿Quitar las últimas {sobrantes} foto(s) para que entren en "
+            f"{self.paper_remaining} hojas con {copias} copia(s)?"
+        )
+        if not messagebox.askyesno("Ajustar fotos", mensaje):
+            return
+        self.lista.recortar(sobrantes)
+        self._log(f"Se quitaron {sobrantes} foto(s) para ajustar al papel.")
+        self._actualizar_boton()
+        self._actualizar_banner_papel()
 
     def _cambiar_fit(self, _valor):
         self._actualizar_preview()
@@ -877,6 +981,7 @@ class App(ctk.CTk):
             self.paper_remaining = max(0, self.paper_remaining - self._sheets_job)
             self._guardar_prefs()
             self._pintar_papel()
+            self._actualizar_banner_papel()
         self._sheets_job = 0
         self._actualizar_boton()
         self.btn_estado.configure(state="normal")
