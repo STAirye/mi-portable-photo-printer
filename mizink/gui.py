@@ -21,7 +21,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
-from PIL import Image, ImageTk
+from PIL import Image
 
 from .config import resolve_address, resolve_cipher, resolve_port
 from .image import prepare
@@ -207,6 +207,16 @@ class App(ctk.CTk):
         self._busy = False
         self._cerrando = False
         self._preview_img = None
+        # A CTkLabel keeps the Tk image name of the last image. Passing
+        # image=None clears it in Python but leaves the underlying Tk label
+        # pointing at a name that is released with the old PhotoImage; a later
+        # image then fails with `image "pyimageN" does not exist`. Always clear
+        # to this 1x1 transparent CTkImage instead.
+        self._preview_placeholder = ctk.CTkImage(
+            light_image=Image.new("RGBA", (1, 1), (0, 0, 0, 0)),
+            dark_image=Image.new("RGBA", (1, 1), (0, 0, 0, 0)),
+            size=(1, 1),
+        )
         self._foto_actual: Path | None = None
         self._foto_size: tuple[int, int] | None = None
         self._ultima_carpeta = str(Path.home() / "Pictures")
@@ -402,7 +412,13 @@ class App(ctk.CTk):
         # Vista previa
         caja_prev = caja_titulada(der, "Vista previa")
         caja_prev.grid(row=0, column=0, sticky="nsew")
-        self.lbl_prev = ctk.CTkLabel(caja_prev, text="(sin foto)", width=360, height=460)
+        self.lbl_prev = ctk.CTkLabel(
+            caja_prev,
+            text="(sin foto)",
+            image=self._preview_placeholder,
+            width=360,
+            height=460,
+        )
         self.lbl_prev.pack(fill="both", expand=True, padx=8, pady=(6, 2))
         self.lbl_prev_info = ctk.CTkLabel(
             caja_prev, text="", text_color=COLOR_ATENUADO, anchor="w"
@@ -512,7 +528,9 @@ class App(ctk.CTk):
         self._foto_actual = ruta
         if ruta is None:
             self._foto_size = None
-            self.lbl_prev.configure(image=None, text="(sin foto)")
+            self.lbl_prev.configure(
+                image=self._preview_placeholder, text="(sin foto)"
+            )
             self.lbl_prev_info.configure(text="")
             self._preview_img = None
             return
@@ -521,7 +539,9 @@ class App(ctk.CTk):
                 self._foto_size = src.size
             self._actualizar_preview()
         except Exception as e:  # noqa: BLE001
-            self.lbl_prev.configure(image=None, text="(no se pudo abrir)")
+            self.lbl_prev.configure(
+                image=self._preview_placeholder, text="(no se pudo abrir)"
+            )
             self.lbl_prev_info.configure(text=str(e))
             self._preview_img = None
 
@@ -560,10 +580,11 @@ class App(ctk.CTk):
         try:
             ajuste = self.menu_fit.get()
             jpeg = prepare(str(ruta), fit=ajuste)
-            with Image.open(io.BytesIO(jpeg)) as im:
-                im = im.convert("RGB")
-                im.thumbnail((360, 460), Image.LANCZOS)
-                self._preview_img = ImageTk.PhotoImage(im)
+            im = Image.open(io.BytesIO(jpeg)).convert("RGB")
+            im.thumbnail((360, 460), Image.LANCZOS)
+            self._preview_img = ctk.CTkImage(
+                light_image=im, dark_image=im, size=im.size
+            )
             self.lbl_prev.configure(image=self._preview_img, text="")
             if self._foto_size:
                 w, h = self._foto_size
@@ -573,7 +594,9 @@ class App(ctk.CTk):
             else:
                 self.lbl_prev_info.configure(text=f"{ruta.name}  ·  {ajuste}")
         except Exception as e:  # noqa: BLE001
-            self.lbl_prev.configure(image=None, text="(no se pudo preparar)")
+            self.lbl_prev.configure(
+                image=self._preview_placeholder, text="(no se pudo preparar)"
+            )
             self.lbl_prev_info.configure(text=str(e))
             self._preview_img = None
 
