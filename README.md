@@ -6,7 +6,7 @@ Print to the **Xiaomi Mi Portable Photo Printer** over Bluetooth from your Mac,
 Windows or Linux - no Mi Home app, no phone.
 
 - **Full name** - Xiaomi Mi Portable Photo Printer (ZINK)
-- **Retail model** - `XMKDDYJ01HM` (firmware `XMKDDYJHT02`)
+- **Retail model** - `XMKDDYJ01HT` (the physical label is authoritative; upstream's README said `XMKDDYJ01HM`)
 - **MIoT model** - `hannto.printer.basil`
 
 > **Fork note:** this repository is a fork of
@@ -24,7 +24,8 @@ of a phone-only gadget. [Protocol](docs/PROTOCOL.md) and encryption were reverse
 ## What it does
 
 ```bash
-mizink status                 # battery, state, firmware
+mizink status                 # battery + state
+mizink info                   # firmware, serial, MAC
 mizink print photo.jpg        # resize any image to 1040×1560 and print
 mizink print a.jpg b.jpg      # print several in sequence (queued one at a time)
 mizink-gui                    # optional desktop GUI (customtkinter)
@@ -52,15 +53,20 @@ mizink keepalive --reconnect  # sends retime on an interval to reset the auto-of
 ## Install
 
 ```bash
-git clone https://github.com/fliptheweb/mi-portable-photo-printer.git
+git clone https://github.com/STAirye/mi-portable-photo-printer.git
 cd mi-portable-photo-printer
-pip install ".[macos]"
+pip install -e .                # Windows / Linux (pyserial serial transport)
+# or on macOS:
+pip install -e ".[macos]"       # pyobjc IOBluetooth transport
 ```
 
+Install the optional desktop GUI with `pip install -e ".[gui]"` (see [Windows GUI](#windows-gui)
+below).
+
 > [!IMPORTANT]
-> Upstream is macOS-only. This fork adds a `pyserial` transport for Windows (outgoing SPP COM)
-> and Linux (`/dev/rfcomm0`), validated on a `hannto.printer.basil` (XMKDDYJ01HT). See
-> [Protocol](docs/PROTOCOL.md).
+> Upstream (`fliptheweb/mi-portable-photo-printer`) is macOS-only. This fork adds a `pyserial`
+> transport for Windows (outgoing SPP COM) and Linux (`/dev/rfcomm0`), validated on a
+> `hannto.printer.basil` (`XMKDDYJ01HT`). See [Protocol](docs/PROTOCOL.md).
 
 ## Windows GUI
 
@@ -155,7 +161,16 @@ miio token. You need yours; there is no shared or default key.
    - from **Home Assistant** - [`extract_token_from_ha.py`](tools/extract_token_from_ha.py) (if you have already added your Xiaomi account to Home Assistant)
    - from **Mi Cloud** - [Xiaomi-cloud-tokens-extractor](https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor)
    - **without a token** - recover a keystream from a white-page capture with [`recover_keystream_from_pklg.py`](tools/recover_keystream_from_pklg.py)
-2. Pair the printer with your Mac's Bluetooth once.
+2. Pair the printer once with Bluetooth:
+   - **Windows**: Settings → Bluetooth → add device (PIN `0000`, then `1234` if asked). Open
+     `bthprops.cpl` → **COM Ports** and confirm an **Outgoing** port exists for the printer; if
+     not, add it there or unpair/re-pair and restart Bluetooth. `mizink` discovers the outgoing
+     COM port from the printer's MAC; override it with `--port COMx` or `MIZINK_PORT`. (On many
+     PCs `COM1` is a motherboard serial port, not Bluetooth — never use it.) In Device Manager →
+     Bluetooth adapter → Power Management, disable power-saving so the link is not dropped
+     mid-print.
+   - **macOS**: System Settings → Bluetooth.
+   - **Linux**: pair and bind `/dev/rfcomm0` (RFCOMM channel 1), then pass `--port /dev/rfcomm0`.
 3. Configure - pass `--token`/`--address`, set `MIZINK_TOKEN`/`MIZINK_ADDRESS`, or use
    `~/.config/mizink/config.json` (see `config.example.json`).
 
@@ -163,6 +178,12 @@ miio token. You need yours; there is no shared or default key.
 mizink --address F0:13:C1:3F:63:94 --token <token> status
 mizink print birthday.jpg
 ```
+
+> [!TIP]
+> The printer's Bluetooth link accepts **one** connection at a time and drops idle links after
+> ~15 s. Close other apps that may hold the COM port (Bluetooth File Transfer, terminals, another
+> `mizink` window) before printing, and use `mizink keepalive --reconnect --interval 10` to hold
+> the link open during a long session.
 
 ## Library
 
