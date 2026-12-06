@@ -2,12 +2,18 @@
 
 <img src="docs/printer.jpg" alt="Xiaomi Mi Portable Photo Printer" width="170" align="right">
 
-Print to the **Xiaomi Mi Portable Photo Printer** over Bluetooth from your Mac -
-no Mi Home app, no phone.
+Print to the **Xiaomi Mi Portable Photo Printer** over Bluetooth from your Mac,
+Windows or Linux - no Mi Home app, no phone.
 
 - **Full name** - Xiaomi Mi Portable Photo Printer (ZINK)
 - **Retail model** - `XMKDDYJ01HM` (firmware `XMKDDYJHT02`)
 - **MIoT model** - `hannto.printer.basil`
+
+> **Fork note:** this repository is a fork of
+> [`fliptheweb/mi-portable-photo-printer`](https://github.com/fliptheweb/mi-portable-photo-printer)
+> (MIT). Upstream is macOS-only; this fork adds the Windows/Linux serial transport, an optional
+> customtkinter GUI and a PyInstaller build. See [NOTICE](NOTICE) and
+> [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Why
 
@@ -77,6 +83,10 @@ mizink-gui
 - The printer itself does **not** report remaining sheets, only a no-paper error. A paused job
   resumes automatically when paper is reloaded, possibly outside the GUI: adjust the counter
   afterwards (“Ajustar…” or the pending-sheet question in “Nuevo sobre…”).
+- If the loaded photos (times copies) need more sheets than the counter has, a **non-blocking
+  amber banner** appears at the top: “Las fotos cargadas necesitan N hojas y quedan M. ¿Querés
+  ajustar las fotos cargadas?”, with an **Ajustar** button that removes the last photos until
+  they fit. Printing is not blocked.
 
 ### Build a Windows exe
 
