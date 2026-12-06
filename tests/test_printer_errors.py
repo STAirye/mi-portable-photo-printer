@@ -19,6 +19,14 @@ class StatusErrorTests(unittest.TestCase):
         self.assertIn("-7103", message)
         self.assertIn("paper", message)
 
+    def test_load_paper_7101_raises_with_hint(self):
+        with self.assertRaises(PrinterError) as ctx:
+            _check_status({"error": -7101, "category": "error",
+                           "sub_category": "load_paper"})
+        message = str(ctx.exception)
+        self.assertIn("-7101", message)
+        self.assertIn("paper", message)
+
     def test_unknown_error_still_raises(self):
         with self.assertRaises(PrinterError) as ctx:
             _check_status({"error": -9999, "category": "processing",

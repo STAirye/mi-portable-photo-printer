@@ -25,6 +25,8 @@ class PrinterError(RuntimeError):
 # Codes seen in the Hannto printer family (the Mi Home app shows the same numbers).
 # They arrive in `mixed_status.error` while a job is paused; the job does not finish.
 _ERROR_HINTS = {
+    # Observed on this unit (fw 1.1.4_0106) when the tray ran out mid-job.
+    -7101: "no photo paper, or the sheet could not be loaded (check the tray)",
     -7103: "no photo paper detected (check the tray and the orange Smart Sheet)",
     -7105: "paper pickup error (power-cycle; do not force the sheet)",
 }
