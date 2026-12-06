@@ -23,7 +23,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog
 
 import customtkinter as ctk
-from PIL import Image
+from PIL import Image, ImageOps
 
 from . import i18n
 from .config import resolve_address, resolve_cipher, resolve_port
@@ -948,7 +948,8 @@ class App(ctk.CTk):
             return
         try:
             with Image.open(ruta) as src:
-                self._foto_size = src.size
+                # Report the EXIF-rotated size, matching what prepare() prints (F-23).
+                self._foto_size = ImageOps.exif_transpose(src).size
             self._actualizar_preview()
         except Exception as e:  # noqa: BLE001
             self.lbl_prev.configure(
