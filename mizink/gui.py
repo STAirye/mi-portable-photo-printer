@@ -238,6 +238,7 @@ class App(ctk.CTk):
         self.paper_remaining = self._pref_int(prefs.get("paper_remaining"))
         self._paper_pending = False
         self._banner_visible = False
+        self._cancelar: threading.Event | None = None
 
         self.protocol("WM_DELETE_WINDOW", self._al_cerrar)
         self._construir_sidebar()
@@ -458,6 +459,18 @@ class App(ctk.CTk):
             command=self._consultar_estado,
         )
         self.btn_estado.pack(side="left", padx=(6, 0))
+
+        self.btn_cancelar = ctk.CTkButton(
+            izq,
+            text="Cancelar cola",
+            width=110,
+            fg_color="transparent",
+            border_width=1,
+            text_color=COLOR_AVISO,
+            state="disabled",
+            command=self._cancelar_cola,
+        )
+        self.btn_cancelar.pack(anchor="w", pady=(6, 0))
 
         self.barra = ctk.CTkProgressBar(izq, height=10)
         self.barra.set(0)
@@ -903,7 +916,9 @@ class App(ctk.CTk):
         copias = int(self.menu_copias.get())
 
         self._busy = True
+        self._cancelar = threading.Event()
         self._actualizar_boton()
+        self.btn_cancelar.configure(state="normal")
         self.btn_estado.configure(state="disabled")
         self.barra.set(0)
         self.lbl_estado.configure(text="Conectando…", text_color=COLOR_ATENUADO)
@@ -916,7 +931,11 @@ class App(ctk.CTk):
                 with Printer(address, cipher, port=port) as p:
                     self._cola.put(("estado", p.status()))
                     jobs = []
+                    cancelado = False
                     for i, foto in enumerate(fotos, 1):
+                        if self._cancelar is not None and self._cancelar.is_set():
+                            cancelado = True
+                            break
                         self._cola.put(
                             ("log", f"[{i}/{len(fotos)}] {Path(foto).name}")
                         )
@@ -938,7 +957,13 @@ class App(ctk.CTk):
                         # while the rest of the queue keeps printing, instead
                         # of waiting for the whole queue.
                         self._cola.put(("hecho", (i, len(fotos), copias)))
-                self._cola.put(("fin", jobs))
+                        if self._cancelar is not None and self._cancelar.is_set():
+                            cancelado = True
+                            break
+                if cancelado:
+                    self._cola.put(("cancelado", jobs))
+                else:
+                    self._cola.put(("fin", jobs))
             except Exception as e:  # noqa: BLE001
                 self._cola.put(("err", e))
 
@@ -971,6 +996,9 @@ class App(ctk.CTk):
                 elif tipo == "fin":
                     self._fin_impresion(carga)
                     return
+                elif tipo == "cancelado":
+                    self._cola_cancelada(carga)
+                    return
                 elif tipo == "err":
                     self._error_impresion(carga)
                     return
@@ -997,8 +1025,38 @@ class App(ctk.CTk):
         self._pintar_papel()
         self._actualizar_banner_papel()
 
+    def _cancelar_cola(self):
+        """Stop sending the rest of the queue after the current photo finishes."""
+        if not self._busy or self._cancelar is None:
+            return
+        self._cancelar.set()
+        self.btn_cancelar.configure(state="disabled")
+        self.lbl_estado.configure(
+            text="Cancelando después de la foto actual…", text_color=COLOR_AVISO
+        )
+        self._log(
+            "Cancelación solicitada: se detiene al terminar la foto actual "
+            "(la impresora ya tiene ese trabajo)."
+        )
+
+    def _cola_cancelada(self, jobs):
+        self._busy = False
+        self._cancelar = None
+        self.btn_cancelar.configure(state="disabled")
+        self.btn_estado.configure(state="normal")
+        self._pintar_papel()
+        self._actualizar_banner_papel()
+        self._actualizar_boton()
+        self.lbl_estado.configure(
+            text=f"Cola cancelada. Se imprimieron {len(jobs)} foto(s).",
+            text_color=COLOR_AVISO,
+        )
+        self._log(f"Cola cancelada; job_id(s)={jobs}")
+
     def _fin_impresion(self, jobs):
         self._busy = False
+        self._cancelar = None
+        self.btn_cancelar.configure(state="disabled")
         self._pintar_papel()
         self._actualizar_banner_papel()
         self._actualizar_boton()
@@ -1012,6 +1070,8 @@ class App(ctk.CTk):
 
     def _error_impresion(self, err):
         self._busy = False
+        self._cancelar = None
+        self.btn_cancelar.configure(state="disabled")
         texto = str(err)
         if any(code in texto for code in ("-7101", "-7103", "-7105")):
             self._paper_pending = True
