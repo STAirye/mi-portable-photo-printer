@@ -545,10 +545,14 @@ class App(ctk.CTk):
         self.after(60, poll)
 
     def _consultar_estado(self):
+        if self._busy:
+            return
         cfg = self._resolver()
         if cfg is None:
             return
         address, cipher, port = cfg
+        self._busy = True
+        self._actualizar_boton()
         self.btn_estado.configure(state="disabled")
         self.lbl_estado.configure(text="Consultando estado…", text_color=COLOR_ATENUADO)
 
@@ -557,6 +561,8 @@ class App(ctk.CTk):
                 return p.status()
 
         def listo(status, err):
+            self._busy = False
+            self._actualizar_boton()
             self.btn_estado.configure(state="normal")
             if err is not None:
                 self._error_estado(err)
@@ -628,6 +634,9 @@ class App(ctk.CTk):
                                 foto,
                                 copies=copias,
                                 fit=ajuste,
+                                # A 2x3 ZINK print takes ~50 s; 120 s bounds how long
+                                # a stuck poll can keep COM3 open.
+                                timeout=120.0,
                                 on_progress=lambda a, b: self._cola.put(
                                     ("prog", (a, b))
                                 ),
@@ -709,9 +718,41 @@ class App(ctk.CTk):
         self.destroy()
 
 
+_MUTEX = None
+
+
+def _instancia_unica():
+    """Refuse a second GUI: the printer accepts one SPP/COM link at a time."""
+    global _MUTEX
+    if sys.platform != "win32":
+        return True
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.SetLastError(0)
+    _MUTEX = kernel32.CreateMutexW(None, False, "Local\\mizink-gui")
+    if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        kernel32.CloseHandle(_MUTEX)
+        _MUTEX = None
+        messagebox.showwarning(
+            "mizink",
+            "Ya hay una ventana de mizink abierta.\n\n"
+            "El puerto COM3 solo admite una conexión a la vez. Cerrá la otra "
+            "ventana (o terminá mizink-gui.exe desde el Administrador de tareas) "
+            "y volvé a abrir esta.",
+        )
+        return False
+    return True
+
+
 def main():
     ctk.set_appearance_mode("light")
     ctk.set_default_color_theme("blue")
+    if not _instancia_unica():
+        return
     fotos = [arg for arg in sys.argv[1:] if Path(arg).is_file()]
     App(fotos=fotos).mainloop()
 
