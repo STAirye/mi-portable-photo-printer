@@ -69,6 +69,18 @@ mizink-gui
 - There is **no paper-remaining counter**: the printer only reports an error when a job tries to
   feed an empty tray.
 
+### Build a Windows exe
+
+The GUI has a PyInstaller spec at the repo root. It produces a one-file, windowed
+`dist/mizink-gui.exe` (customtkinter themes/fonts included):
+
+```powershell
+pip install -e ".[gui,build]"
+pyinstaller --noconfirm mizink-gui.spec
+```
+
+The spec is Windows-only on purpose: it excludes the macOS pyobjc transport.
+
 ## Setup
 
 The printer encrypts everything with a key that is unique to *your* device - its 12-byte Xiaomi
