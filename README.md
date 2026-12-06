@@ -79,7 +79,8 @@ mizink-gui
   this unit; `-7103`/`-7105` on the Pro family).
 - **Optional manual paper counter:** “Nuevo sobre…” asks how many sheets the pack has and shows
   “Quedan N usos en bandeja”; “Ajustar…” corrects it. It is saved in
-  `~/.config/mizink/gui.json` and decremented by successful jobs.
+  `~/.config/mizink/gui.json` and **decremented after each photo of the queue finishes** (with its
+  copies), so the number moves while the queue is still printing.
 - The printer itself does **not** report remaining sheets, only a no-paper error. A paused job
   resumes automatically when paper is reloaded, possibly outside the GUI: adjust the counter
   afterwards (“Ajustar…” or the pending-sheet question in “Nuevo sobre…”).
@@ -87,6 +88,9 @@ mizink-gui
   amber banner** appears at the top: “Las fotos cargadas necesitan N hojas y quedan M. ¿Querés
   ajustar las fotos cargadas?”, with an **Ajustar** button that removes the last photos until
   they fit. Printing is not blocked.
+- The queue is **app-side**: the GUI sends one photo at a time and waits for it. **Cancelar cola**
+  stops sending the rest after the current photo finishes; that photo still prints because the
+  printer already has it. There is no printer-side cancel command.
 
 ### Build a Windows exe
 
