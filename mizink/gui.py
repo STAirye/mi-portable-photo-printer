@@ -514,10 +514,14 @@ class App(ctk.CTk):
 
         caja = caja_titulada(frame, "Impresora")
         caja.pack(fill="x", pady=(0, 8))
+        try:
+            mac = resolve_address()
+        except (SystemExit, Exception):  # noqa: BLE001
+            mac = "(sin configurar)"
         for clave, valor in (
             ("Modelo", "XMKDDYJ01HT (ZINK 2×3 pulgadas)"),
             ("MIoT", "hannto.printer.basil"),
-            ("MAC", "F0:13:C1:2D:74:3F"),
+            ("MAC", mac),
             ("Transporte", "Bluetooth Classic, SPP sobre el COM saliente"),
         ):
             fila = ctk.CTkFrame(caja, fg_color="transparent")

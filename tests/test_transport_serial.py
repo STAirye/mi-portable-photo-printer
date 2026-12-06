@@ -125,7 +125,7 @@ class PortDiscoveryTests(unittest.TestCase):
                 "COM3",
                 "Serie estandar sobre el vinculo Bluetooth (COM3)",
                 r"BTHENUM\{00001101-0000-1000-8000-00805F9B34FB}_LOCALMFG&005D"
-                r"\8&189748F9&0&F013C12D743F_C00000000",
+                r"\8&189748F9&0&AABBCCDDEEFF_C00000000",
             ),
             FakePort(
                 "COM4",
@@ -135,15 +135,15 @@ class PortDiscoveryTests(unittest.TestCase):
             ),
         ]
         with mock.patch.object(ts._list_ports, "comports", return_value=ports):
-            self.assertEqual(ts.find_spp_port("F0:13:C1:2D:74:3F"), "COM3")
+            self.assertEqual(ts.find_spp_port("AA:BB:CC:DD:EE:FF"), "COM3")
 
     def test_ignores_non_bluetooth_ports(self):
         ports = [FakePort("COM1", "Puerto de comunicaciones (COM1)", r"ACPI\PNP0501\0")]
         with mock.patch.object(ts._list_ports, "comports", return_value=ports):
             with self.assertRaises(ConnectionError) as ctx:
-                ts.find_spp_port("F0:13:C1:2D:74:3F")
+                ts.find_spp_port("AA:BB:CC:DD:EE:FF")
         message = str(ctx.exception)
-        self.assertIn("F0:13:C1:2D:74:3F", message)
+        self.assertIn("AA:BB:CC:DD:EE:FF", message)
         self.assertIn("bthprops.cpl", message)
         self.assertIn("--port", message)
 
@@ -158,7 +158,7 @@ class PortDiscoveryTests(unittest.TestCase):
         ]
         with mock.patch.object(ts._list_ports, "comports", return_value=ports):
             with self.assertRaises(ConnectionError) as ctx:
-                ts.find_spp_port("F0:13:C1:2D:74:3F")
+                ts.find_spp_port("AA:BB:CC:DD:EE:FF")
         self.assertIn("COM4", str(ctx.exception))
 
 
@@ -241,7 +241,7 @@ class ConnectionTests(unittest.TestCase):
 class FakePrinterTests(unittest.TestCase):
     def test_status_over_fake_serial(self):
         with mock.patch.object(ts.serial, "Serial", FakePrinterSerial):
-            printer = Printer("F0:13:C1:2D:74:3F", Cipher.from_token(TEST_TOKEN),
+            printer = Printer("AA:BB:CC:DD:EE:FF", Cipher.from_token(TEST_TOKEN),
                               port="COM_TEST")
             with printer:
                 status = printer.status()
