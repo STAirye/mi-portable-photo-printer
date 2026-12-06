@@ -175,6 +175,18 @@ _CATALOG: dict[str, dict[str, str]] = {
         "status_text": "{categoria}/{subcategoria} · batería {pct}% · error {error}",
         "status_error": "Error: {error}",
         "status_error_title": "No pude consultar la impresora",
+        "startup_title": "Sin respuesta",
+        "startup_hint": (
+            "La impresora no respondió en {segundos} segundos.\n\n"
+            "Acuérdate de encenderla: si está apagada no puede contestar. "
+            "Cuando esté encendida, pulsa «Actualizar estado».\n\n"
+            "Si ya está encendida, cierra la app del teléfono o lo que sea "
+            "que pueda tener ocupado el Bluetooth."
+        ),
+        "startup_hint_status": "Sin respuesta de la impresora. ¿Está encendida?",
+        "startup_hint_log": (
+            "Sin respuesta en {segundos} s: revisa que la impresora esté encendida."
+        ),
         # -- print lifecycle --------------------------------------------
         "no_photos_title": "Sin fotos",
         "no_photos_message": "Agrega al menos una foto.",
@@ -371,6 +383,18 @@ _CATALOG: dict[str, dict[str, str]] = {
         "status_text": "{categoria}/{subcategoria} · battery {pct}% · error {error}",
         "status_error": "Error: {error}",
         "status_error_title": "Could not query the printer",
+        "startup_title": "No response",
+        "startup_hint": (
+            "The printer did not answer within {segundos} seconds.\n\n"
+            "Remember to turn it on: it cannot answer while it is off. Once "
+            "it is on, press “Refresh status”.\n\n"
+            "If it is already on, close the phone app or anything else that "
+            "may be holding the Bluetooth link."
+        ),
+        "startup_hint_status": "No answer from the printer. Is it turned on?",
+        "startup_hint_log": (
+            "No answer within {segundos} s: check that the printer is turned on."
+        ),
         # -- print lifecycle --------------------------------------------
         "no_photos_title": "No photos",
         "no_photos_message": "Add at least one photo.",

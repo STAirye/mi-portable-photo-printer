@@ -48,6 +48,9 @@ _WRAP_INICIAL = 300
 # The printer drops an idle link after ~15 s and auto-powers-off after ~10 min;
 # only `retime` resets that off timer. 10 s stays away from both without spam.
 KA_INTERVALO = 10.0
+# How long the startup status query waits before reminding the user to turn the
+# printer on (the usual reason a first contact goes unanswered).
+STARTUP_TIMEOUT = 10.0
 _CONFIG_PATH = Path(
     os.environ.get("MIZINK_CONFIG", Path.home() / ".config" / "mizink" / "config.json")
 )
@@ -343,6 +346,9 @@ class App(ctk.CTk):
             self.lista.agregar(fotos)
             self._actualizar_boton()
             self._actualizar_banner_papel()
+        # One status query at startup. A printer that is off is the usual reason
+        # a first contact goes unanswered, so the timeout reminds the user.
+        self.after(700, self._consultar_estado_inicial)
 
     # -- shell -----------------------------------------------------------
     def _construir_sidebar(self):
@@ -1363,13 +1369,14 @@ class App(ctk.CTk):
                 pass
 
     # -- printer operations ----------------------------------------------
-    def _resolver(self):
+    def _resolver(self, silencioso: bool = False):
         try:
             return resolve_address(), resolve_cipher(), resolve_port()
         except (SystemExit, Exception) as e:  # noqa: BLE001
-            messagebox.showerror(
-                tr("config_dialog"), tr("config_unreadable", error=e)
-            )
+            if not silencioso:
+                messagebox.showerror(
+                    tr("config_dialog"), tr("config_unreadable", error=e)
+                )
             return None
 
     def _en_hilo(self, trabajo, al_terminar):
@@ -1400,19 +1407,24 @@ class App(ctk.CTk):
 
         self.after(60, poll)
 
-    def _consultar_estado(self):
+    def _consultar_estado(self, automatico: bool = False):
         if self._busy:
             return
-        cfg = self._resolver()
+        cfg = self._resolver(silencioso=automatico)
         if cfg is None:
             return
         address, cipher, port = cfg
         self._busy = True
         self._actualizar_boton()
         self.btn_estado.configure(state="disabled")
+        timeout = STARTUP_TIMEOUT if automatico else 15.0
 
         def trabajo():
             with Printer(address, cipher, port=port) as p:
+                if automatico:
+                    return p.rpc("mixed_status", [], timeout=timeout).get(
+                        "result", {}
+                    )
                 return p.status()
 
         def listo(status, err):
@@ -1421,7 +1433,10 @@ class App(ctk.CTk):
             self.btn_estado.configure(state="normal")
             self._reanudar_keepalive()
             if err is not None:
-                self._error_estado(err)
+                if automatico:
+                    self._aviso_encender(err)
+                else:
+                    self._error_estado(err)
                 return
             self._pintar_estado(status)
             self._log(tr("status_prefix", estado=self._texto_estado(status)))
@@ -1431,6 +1446,22 @@ class App(ctk.CTk):
             self._en_hilo(trabajo, listo)
 
         self._pausar_keepalive(lanzar)
+
+    def _consultar_estado_inicial(self):
+        """First status query, right after the window is up."""
+        if self._cerrando or self._busy:
+            return
+        self._consultar_estado(automatico=True)
+
+    def _aviso_encender(self, err):
+        """The startup query failed: the printer is off most of the time."""
+        self._log(f"ERROR: {err}")
+        self._log(tr("startup_hint_log", segundos=int(STARTUP_TIMEOUT)))
+        self._set_estado_dinamico(lambda: tr("startup_hint_status"), COLOR_AVISO)
+        messagebox.showwarning(
+            tr("startup_title"),
+            tr("startup_hint", segundos=int(STARTUP_TIMEOUT)),
+        )
 
     def _texto_estado(self, status: dict) -> str:
         error = status.get("error") or 0

@@ -104,6 +104,9 @@ mizink-gui
   this unit; `-7103`/`-7105` on the Pro family). A `print_job` rejection `-8002` means the printer
   is not ready (paper, cover, battery/power, a job still running, or — unconfirmed — overheating
   after many consecutive prints; let it cool) and nothing was sent.
+- On startup the GUI asks the printer for its status once. If it does not answer within **10 s**,
+  it reminds you to **turn the printer on** (and to check that the phone is not holding the
+  Bluetooth link) instead of showing a raw timeout.
 - When the counter reaches 0, the banner asks for a **new pack** (“Nuevo sobre…”), not to trim the
   photo list to zero.
 - **Optional manual paper counter:** “Nuevo sobre…” asks how many sheets the pack has and shows
