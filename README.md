@@ -76,7 +76,11 @@ mizink-gui
   `~/.config/mizink/gui.json`; pick `cover` for full-bleed photos.
 - The **“Confirmo que hay papel cargado”** checkbox must be ticked before **Imprimir**.
 - Shows the printer state/battery and a live log; stops on a printer error (`-7101` = no paper on
-  this unit; `-7103`/`-7105` on the Pro family).
+  this unit; `-7103`/`-7105` on the Pro family). A `print_job` rejection `-8002` means the printer
+  is not ready (paper, cover, battery/power, a job still running, or — unconfirmed — overheating
+  after many consecutive prints; let it cool) and nothing was sent.
+- When the counter reaches 0, the banner asks for a **new pack** (“Nuevo sobre…”), not to trim the
+  photo list to zero.
 - **Optional manual paper counter:** “Nuevo sobre…” asks how many sheets the pack has and shows
   “Quedan N usos en bandeja”; “Ajustar…” corrects it. It is saved in
   `~/.config/mizink/gui.json` and **decremented after each photo of the queue finishes** (with its
@@ -93,7 +97,7 @@ mizink-gui
   printer already has it. There is no printer-side cancel command.
 - **Acerca de** includes the MIT `LICENSE`, `NOTICE` and third-party notices in-app, links to the
   fork and upstream GitHub, and shows the config path as `~/.config/mizink/config.json` (no Windows
-  user name).
+  user name). [Screenshot: Acerca de](docs/gui-about.png).
 
 ### Build a Windows exe
 
