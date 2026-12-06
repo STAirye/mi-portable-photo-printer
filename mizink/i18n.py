@@ -222,9 +222,9 @@ _CATALOG: dict[str, dict[str, str]] = {
         "closing_question": "¿Cerrar igual? El trabajo puede quedar a medias.",
         "single_instance_message": (
             "Ya hay una ventana de mizink abierta.\n\n"
-            "El puerto COM3 solo admite una conexión a la vez. Cierra la otra "
-            "ventana (o termina mizink-gui.exe desde el Administrador de tareas) "
-            "y vuelve a abrir esta."
+            "El puerto serie de la impresora solo admite una conexión a la vez. "
+            "Cierra la otra ventana (o termina mizink-gui.exe desde el "
+            "Administrador de tareas) y vuelve a abrir esta."
         ),
     },
     "en": {
@@ -431,8 +431,9 @@ _CATALOG: dict[str, dict[str, str]] = {
         "closing_question": "Close anyway? The job may be left half done.",
         "single_instance_message": (
             "A mizink window is already open.\n\n"
-            "COM3 only accepts one connection at a time. Close the other window "
-            "(or end mizink-gui.exe from Task Manager) and open this one again."
+            "The printer's serial port only accepts one connection at a time. "
+            "Close the other window (or end mizink-gui.exe from Task Manager) "
+            "and open this one again."
         ),
     },
 }

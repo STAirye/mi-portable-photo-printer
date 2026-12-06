@@ -1538,7 +1538,7 @@ class App(ctk.CTk):
                             copies=copias,
                             fit=ajuste,
                             # A 2x3 ZINK print takes ~50 s; 120 s bounds how long
-                            # a stuck poll can keep COM3 open.
+                            # a stuck poll can keep the COM port open.
                             timeout=120.0,
                             on_progress=lambda a, b: self._cola.put(
                                 ("prog", (a, b))
