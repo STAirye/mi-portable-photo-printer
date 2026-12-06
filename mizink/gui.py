@@ -172,17 +172,20 @@ class ListaFotos(ctk.CTkFrame):
         self._render()
 
     # -- public API ------------------------------------------------------
-    def agregar(self, rutas):
+    def agregar(self, rutas) -> int:
         existentes = {str(p).lower() for p in self.fotos}
+        added = 0
         for ruta in rutas:
             p = Path(ruta)
             if str(p).lower() not in existentes:
                 self.fotos.append(p)
                 existentes.add(str(p).lower())
+                added += 1
         if self.sel is None and self.fotos:
             self.sel = 0
         self._render()
         self._notificar()
+        return added
 
     def quitar(self):
         if self.sel is None:
@@ -918,9 +921,9 @@ class App(ctk.CTk):
         if not rutas:
             return
         self._ultima_carpeta = str(Path(rutas[0]).parent)
-        self.lista.agregar(rutas)
+        added = self.lista.agregar(rutas)
         self._impresas = 0  # a changed list is a new queue
-        self._log(tr("photos_added", n=len(rutas)))
+        self._log(tr("photos_added", n=added))
         self._actualizar_boton()
         self._actualizar_banner_papel()
 
