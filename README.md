@@ -42,7 +42,12 @@ mizink keepalive --reconnect  # sends retime on an interval to reset the auto-of
 
 ## Print lifecycle
 
+<details>
+<summary><b>Print lifecycle diagram</b></summary>
+
 <img src="docs/lifecycle.svg" alt="Print lifecycle: init → smart_sheet (calibration paper) → decoding → pre_heat → load_paper → printing → idle" width="100%">
+
+</details>
 
 ## Install
 
@@ -59,8 +64,6 @@ pip install ".[macos]"
 
 ## Windows GUI
 
-![Windows GUI](docs/gui-windows.png)
-
 The fork ships a local **customtkinter** GUI for picking photos, previewing them and printing:
 
 ```powershell
@@ -69,7 +72,29 @@ mizink-gui
 # or: python -m mizink.gui [photo.jpg ...]
 ```
 
+<details>
+<summary><b>Screenshots — Español</b></summary>
+
+![GUI en español: selector de idioma, contador de papel y keepalive](docs/gui-windows.png)
+
+![Acerca de mizink](docs/gui-about.png)
+
+</details>
+
+<details>
+<summary><b>Screenshots — English</b></summary>
+
+![GUI in English: language selector, paper counter and keepalive](docs/gui-windows-en.png)
+
+![About mizink](docs/gui-about-en.png)
+
+</details>
+
 - Add/remove photos, preview, `cover` / `contain` / `stretch`, copies.
+- **Idioma / Language** in the sidebar switches the whole GUI between Spanish (default) and
+  English; the choice is saved as `language` in `~/.config/mizink/gui.json` and the photo
+  queue, paper counter and log survive the switch (log lines keep the language they were
+  written in).
 - The preview is the **prepared 1040×1560 frame**, not the raw source: `cover` centre-crops
   (edges can be lost), `contain` pads with white bars (whole image kept).
 - Default is **`contain`** (nothing cropped) and the last choice is remembered in
@@ -88,16 +113,23 @@ mizink-gui
 - The printer itself does **not** report remaining sheets, only a no-paper error. A paused job
   resumes automatically when paper is reloaded, possibly outside the GUI: adjust the counter
   afterwards (“Ajustar…” or the pending-sheet question in “Nuevo sobre…”).
-- If the loaded photos (times copies) need more sheets than the counter has, a **non-blocking
-  amber banner** appears at the top: “Las fotos cargadas necesitan N hojas y quedan M. ¿Quieres
-  ajustar las fotos cargadas?”, with an **Ajustar** button that removes the last photos until
-  they fit. Printing is not blocked.
+- If the photos **still queued** (times copies) need more sheets than the counter has, a
+  **non-blocking amber banner** appears at the top: “Faltan N hojas por imprimir y quedan M.
+  ¿Quieres ajustar las fotos cargadas?”, with an **Ajustar** button that removes the last photos
+  until they fit. The count is `(photos queued − photos printed) × copies`, so it tracks the
+  queue as it advances and does not pop up mid-queue when the rest fits. Printing is not blocked.
 - The queue is **app-side**: the GUI sends one photo at a time and waits for it. **Cancelar cola**
   stops sending the rest after the current photo finishes; that photo still prints because the
   printer already has it. There is no printer-side cancel command.
+- When the queue ends, the GUI reports **“Impreso x de y foto(s)”**; if **x = y** it asks whether
+  to clear the queue (yes/no). Cancelling reports `x de y` too.
+- **Mantener despierta (keepalive)** at the bottom of the page holds the COM link and sends
+  `retime` every 10 s so the printer does not auto-power-off (~10 min). It is **off by default,
+  not persisted**, and the warning says it **drains the battery**; it pauses itself while a print
+  or a status query uses the port and resumes afterwards.
 - **Acerca de** includes the MIT `LICENSE`, `NOTICE` and third-party notices in-app, links to the
   fork and upstream GitHub, and shows the config path as `~/.config/mizink/config.json` (no Windows
-  user name). [Screenshot: Acerca de](docs/gui-about.png).
+  user name).
 
 ### Build a Windows exe
 
