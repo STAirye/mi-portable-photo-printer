@@ -69,9 +69,14 @@ mizink-gui
 - Default is **`contain`** (nothing cropped) and the last choice is remembered in
   `~/.config/mizink/gui.json`; pick `cover` for full-bleed photos.
 - The **“Confirmo que hay papel cargado”** checkbox must be ticked before **Imprimir**.
-- Shows the printer state/battery and a live log; stops on a printer error (`-7103` = no paper).
-- There is **no paper-remaining counter**: the printer only reports an error when a job tries to
-  feed an empty tray.
+- Shows the printer state/battery and a live log; stops on a printer error (`-7101` = no paper on
+  this unit; `-7103`/`-7105` on the Pro family).
+- **Optional manual paper counter:** “Nuevo sobre…” asks how many sheets the pack has and shows
+  “Quedan N usos en bandeja”; “Ajustar…” corrects it. It is saved in
+  `~/.config/mizink/gui.json` and decremented by successful jobs.
+- The printer itself does **not** report remaining sheets, only a no-paper error. A paused job
+  resumes automatically when paper is reloaded, possibly outside the GUI: adjust the counter
+  afterwards (“Ajustar…” or the pending-sheet question in “Nuevo sobre…”).
 
 ### Build a Windows exe
 

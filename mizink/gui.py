@@ -18,7 +18,7 @@ import queue
 import sys
 import threading
 from pathlib import Path
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, simpledialog
 
 import customtkinter as ctk
 from PIL import Image
@@ -221,6 +221,11 @@ class App(ctk.CTk):
         self._foto_size: tuple[int, int] | None = None
         self._ultima_carpeta = str(Path.home() / "Pictures")
         self._cola: queue.Queue | None = None
+        prefs = self._cargar_prefs()
+        self.paper_total = self._pref_int(prefs.get("paper_total"))
+        self.paper_remaining = self._pref_int(prefs.get("paper_remaining"))
+        self._sheets_job = 0
+        self._paper_pending = False
 
         self.protocol("WM_DELETE_WINDOW", self._al_cerrar)
         self._construir_sidebar()
@@ -379,7 +384,28 @@ class App(ctk.CTk):
             variable=self.var_papel,
             command=self._actualizar_boton,
             text_color=COLOR_AVISO,
-        ).pack(anchor="w", padx=8, pady=(4, 10))
+        ).pack(anchor="w", padx=8, pady=(4, 4))
+
+        fila_papel = ctk.CTkFrame(caja_opciones, fg_color="transparent")
+        fila_papel.pack(fill="x", padx=8, pady=(0, 4))
+        ctk.CTkButton(
+            fila_papel, text="Nuevo sobre…", width=120, command=self._nuevo_sobre
+        ).pack(side="left")
+        ctk.CTkButton(
+            fila_papel,
+            text="Ajustar…",
+            width=80,
+            fg_color="transparent",
+            border_width=1,
+            text_color=COLOR_TEXTO_TRANSPARENTE,
+            command=self._ajustar_papel,
+        ).pack(side="left", padx=4)
+
+        self.lbl_papel = etiqueta_envolvente(
+            caja_opciones, "", text_color=COLOR_ATENUADO
+        )
+        self.lbl_papel.pack(fill="x", padx=8, pady=(0, 8))
+        self._pintar_papel()
 
         # Acciones
         acciones = ctk.CTkFrame(izq, fg_color="transparent")
@@ -556,12 +582,74 @@ class App(ctk.CTk):
         try:
             datos = self._cargar_prefs()
             datos["fit"] = self.menu_fit.get()
+            datos["paper_total"] = self.paper_total
+            datos["paper_remaining"] = self.paper_remaining
             _PREFS_PATH.parent.mkdir(parents=True, exist_ok=True)
             _PREFS_PATH.write_text(
                 json.dumps(datos, indent=2) + "\n", encoding="utf-8"
             )
         except OSError:
             pass  # preferencia, nunca bloquea una impresión
+
+    @staticmethod
+    def _pref_int(value) -> int:
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError):
+            return 0
+
+    def _pintar_papel(self):
+        if self.paper_total <= 0:
+            texto = "Contador de papel apagado. «Nuevo sobre…» para activarlo."
+            color = COLOR_ATENUADO
+        else:
+            texto = (
+                f"Quedan {self.paper_remaining} usos en bandeja "
+                f"(sobre de {self.paper_total})."
+            )
+            color = COLOR_AVISO if self.paper_remaining <= 2 else COLOR_ATENUADO
+        self.lbl_papel.configure(text=texto, text_color=color)
+
+    def _nuevo_sobre(self):
+        total = simpledialog.askinteger(
+            "Nuevo sobre",
+            "¿Cuántas hojas trae el sobre?",
+            parent=self,
+            initialvalue=self.paper_total or 10,
+            minvalue=1,
+            maxvalue=50,
+        )
+        if not total:
+            return
+        restantes = total
+        if self._paper_pending and messagebox.askyesno(
+            "Trabajo pendiente",
+            "El trabajo que quedó cortado puede salir solo al recargar papel.\n"
+            "¿Descontar 1 hoja?",
+        ):
+            restantes = max(0, total - 1)
+        self._paper_pending = False
+        self.paper_total = total
+        self.paper_remaining = restantes
+        self._guardar_prefs()
+        self._pintar_papel()
+
+    def _ajustar_papel(self):
+        restantes = simpledialog.askinteger(
+            "Ajustar papel",
+            "¿Cuántas hojas quedan en la bandeja?",
+            parent=self,
+            initialvalue=self.paper_remaining,
+            minvalue=0,
+            maxvalue=50,
+        )
+        if restantes is None:
+            return
+        self.paper_remaining = restantes
+        self.paper_total = max(self.paper_total, restantes)
+        self._paper_pending = False
+        self._guardar_prefs()
+        self._pintar_papel()
 
     def _cambiar_fit(self, _valor):
         self._actualizar_preview()
@@ -714,6 +802,7 @@ class App(ctk.CTk):
         self.lbl_estado.configure(text="Conectando…", text_color=COLOR_ATENUADO)
         self._log("")
         self._log(f"Imprimiendo {len(fotos)} foto(s) · ajuste={ajuste} · copias={copias}")
+        self._sheets_job = len(fotos) * copias
         self._cola = queue.Queue()
 
         def trabajo():
@@ -784,6 +873,11 @@ class App(ctk.CTk):
 
     def _fin_impresion(self, jobs):
         self._busy = False
+        if self.paper_total > 0 and self._sheets_job > 0:
+            self.paper_remaining = max(0, self.paper_remaining - self._sheets_job)
+            self._guardar_prefs()
+            self._pintar_papel()
+        self._sheets_job = 0
         self._actualizar_boton()
         self.btn_estado.configure(state="normal")
         self.barra.set(1.0)
@@ -795,6 +889,14 @@ class App(ctk.CTk):
 
     def _error_impresion(self, err):
         self._busy = False
+        self._sheets_job = 0
+        texto = str(err)
+        if any(code in texto for code in ("-7101", "-7103", "-7105")):
+            self._paper_pending = True
+            self._log(
+                "  (sin papel: el trabajo puede reanudarse al recargar; "
+                "después ajustá el contador con «Ajustar…»)"
+            )
         self._actualizar_boton()
         self.btn_estado.configure(state="normal")
         self.barra.set(0)
