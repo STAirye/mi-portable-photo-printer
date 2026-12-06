@@ -70,6 +70,14 @@ class CliErrorPathTests(unittest.TestCase):
                          "--token", "00" * 12, "no_such_image.jpg")
         self.assertIn("image not found", str(err))
 
+    def test_copies_out_of_range_exits_cleanly(self):
+        for bad in ("0", "-1", "10"):
+            with mock.patch("mizink.cli._open") as fake_open:
+                err = self._exit("print", "--address", "AA:BB:CC:DD:EE:FF",
+                                 "--token", "00" * 12, "--copies", bad, "img.jpg")
+            self.assertIn("copies", str(err))
+            fake_open.assert_not_called()
+
     def test_open_failure_becomes_clean_error(self):
         try:
             from mizink import transport_serial as ts

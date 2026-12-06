@@ -56,6 +56,10 @@ def cmd_info(a):
 
 
 def cmd_print(a):
+    if not (1 <= a.copies <= 9):
+        # The GUI caps copies at 9; the CLI must reject 0/negative/absurd values
+        # before connecting instead of sending them to the printer (F-25).
+        sys.exit("error: --copies must be between 1 and 9")
     if a.no_wait and len(a.image) > 1:
         sys.exit("--no-wait only applies to a single image (the printer prints one job at a time)")
     missing = [img for img in a.image if not Path(img).is_file()]
