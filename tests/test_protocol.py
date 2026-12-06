@@ -70,6 +70,20 @@ class BuildFrameTests(unittest.TestCase):
         frames, _ = parse_frames(bytes(frame))
         self.assertEqual(frames, [])
 
+    def test_build_frame_rejects_long_body(self):
+        # The body length is a 10-bit field (max 1023); a longer body must not be
+        # silently mangled (F-16).
+        with self.assertRaises(ValueError):
+            build_frame(CH_JSON, REQUEST, ENC_JSON, 1, b"x" * 1024, ENCTYPE_MIJIA)
+
+    def test_parse_skips_false_header(self):
+        # A 0x7E followed by a wrong version byte is not a frame header (F-16).
+        frame = build_frame(CH_JSON, REQUEST, ENC_JSON, 7, b"x", ENCTYPE_MIJIA)
+        frames, left = parse_frames(b"\x7e\x00\x00" + frame)
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(frames[0].msg_sn, 7)
+        self.assertEqual(left, b"")
+
 
 class ResponseFrameTests(unittest.TestCase):
     def test_response_round_trip(self):

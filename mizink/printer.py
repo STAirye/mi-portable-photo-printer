@@ -158,6 +158,12 @@ class Printer:
         frames, left = parse_frames(bytes(self._buf))
         self._buf = bytearray(left)
         for f in frames:
+            if not f.checksum_ok:
+                # A corrupt/desynced frame must never be decrypted and accepted as
+                # a reply; drop it and continue with the next frame (F-16).
+                if self.verbose:
+                    print("!! dropped frame with bad checksum (channel", f.channel, ")")
+                continue
             if f.enctype:
                 f.body = self.cipher.crypt(f.body)
             self._frames.append(f)

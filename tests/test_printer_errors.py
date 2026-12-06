@@ -182,5 +182,37 @@ class StartJobTests(unittest.TestCase):
         self.assertIn("-9999", str(ctx.exception))
 
 
+class DrainTests(unittest.TestCase):
+    """F-16: `_drain` must drop a frame whose checksum fails, not accept it."""
+
+    def _printer_with_frame(self, frame: bytes):
+        class _Conn:
+            def read_available(self):
+                return frame
+
+        printer = Printer("AA:BB:CC:DD:EE:FF", Cipher.from_token(TEST_TOKEN))
+        printer.conn = _Conn()
+        return printer
+
+    def test_drain_drops_bad_checksum_frame(self):
+        from mizink.protocol import build_frame, CH_JSON, REQUEST, ENC_JSON, ENCTYPE_MIJIA
+
+        frame = bytearray(build_frame(CH_JSON, REQUEST, ENC_JSON, 1, b"payload",
+                                      ENCTYPE_MIJIA))
+        frame[20] ^= 0xFF  # corrupt the first body byte -> checksum mismatch
+        printer = self._printer_with_frame(bytes(frame))
+        printer._drain()
+        self.assertEqual(printer._frames, [])
+
+    def test_drain_accepts_good_frame(self):
+        from mizink.protocol import build_frame, CH_JSON, REQUEST, ENC_JSON, ENCTYPE_MIJIA
+
+        frame = build_frame(CH_JSON, REQUEST, ENC_JSON, 1, b"payload", ENCTYPE_MIJIA)
+        printer = self._printer_with_frame(frame)
+        printer._drain()
+        self.assertEqual(len(printer._frames), 1)
+        self.assertTrue(printer._frames[0].checksum_ok)
+
+
 if __name__ == "__main__":
     unittest.main()

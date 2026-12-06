@@ -44,6 +44,10 @@ def build_frame(channel: int, interactive: int, encoding: int, msg_sn: int,
                 pkg_total: int = 1, pkg_num: int = 1, arc_sn: int = 0) -> bytes:
     """Assemble one wire frame. `body` must already be encrypted if `enctype` says so."""
     n = len(body)
+    if n > 1023:
+        # The body length is a 10-bit field; a longer body would silently overlap
+        # the enctype bits and produce a corrupt frame.
+        raise ValueError(f"frame body too long: {n} bytes (max 1023)")
     f = bytearray(22 + n)
     f[0] = HEAD
     f[1] = VERSION
@@ -82,6 +86,11 @@ def parse_frames(buf: bytes) -> tuple[list[Frame], bytes]:
     i = 0
     while i + 22 <= len(buf):
         if buf[i] != HEAD:
+            i += 1
+            continue
+        if buf[i + 1] != VERSION or buf[i + 2] != 0:
+            # A 0x7E that is not a real header (wrong version/reserved byte); keep
+            # scanning so a false header cannot delay resync or split a frame.
             i += 1
             continue
         attr = int.from_bytes(buf[i + 18:i + 20], "little")
