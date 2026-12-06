@@ -1737,7 +1737,9 @@ class App(ctk.CTk):
         )
 
     def _al_cerrar(self):
-        if self._busy and not messagebox.askyesno(
+        # Only a running print (not a status query) can leave work half done, so
+        # ask only when `_cancelar` is set (it is None during a status query).
+        if self._cancelar is not None and not messagebox.askyesno(
             tr("closing_title"),
             tr("closing_question"),
             icon="warning",
