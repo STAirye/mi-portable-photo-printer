@@ -8,7 +8,7 @@ import time
 
 from . import __version__
 from .config import resolve_address, resolve_cipher, resolve_port
-from .printer import Printer
+from .printer import Printer, PrinterError
 
 
 def _common(ap):
@@ -62,7 +62,9 @@ def cmd_print(a):
 
         def status(s):
             if "event" not in s:
-                print(f"  {s.get('category')}/{s.get('sub_category')}", flush=True)
+                err = s.get("error")
+                extra = f"  error={err}" if err else ""
+                print(f"  {s.get('category')}/{s.get('sub_category')}{extra}", flush=True)
 
         if len(a.image) == 1:
             jobs = [p.print_image(a.image[0], copies=a.copies, fit=a.fit,
@@ -148,6 +150,8 @@ def main(argv=None):
         a.fn(a)
     except KeyboardInterrupt:
         sys.exit(130)
+    except PrinterError as e:
+        sys.exit(f"error: {e}")
 
 
 if __name__ == "__main__":

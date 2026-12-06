@@ -22,6 +22,27 @@ class PrinterError(RuntimeError):
     pass
 
 
+# Codes seen in the Hannto printer family (the Mi Home app shows the same numbers).
+# They arrive in `mixed_status.error` while a job is paused; the job does not finish.
+_ERROR_HINTS = {
+    -7103: "no photo paper detected (check the tray and the orange Smart Sheet)",
+    -7105: "paper pickup error (power-cycle; do not force the sheet)",
+}
+
+
+def _check_status(status: dict) -> None:
+    """Raise if the printer is paused on an error instead of waiting for a timeout."""
+    error = status.get("error")
+    if not error:
+        return
+    hint = _ERROR_HINTS.get(error)
+    detail = f" - {hint}" if hint else ""
+    raise PrinterError(
+        f"printer error {error}{detail} "
+        f"(state {status.get('category')}/{status.get('sub_category')})"
+    )
+
+
 class Printer:
     """Talks to one Mi Portable Photo Printer.
 
@@ -238,6 +259,7 @@ class Printer:
             st = self.status()
             if on_status:
                 on_status(st)
+            _check_status(st)
             cat = st.get("category")
             if cat == "processing":
                 seen_printing = True
