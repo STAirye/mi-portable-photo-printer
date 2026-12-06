@@ -11,6 +11,7 @@ Run it with `mizink-gui` (after `pip install -e ".[gui]"`) or
 
 from __future__ import annotations
 
+import io
 import os
 import queue
 import sys
@@ -19,9 +20,10 @@ from pathlib import Path
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
-from PIL import Image, ImageOps, ImageTk
+from PIL import Image, ImageTk
 
 from .config import resolve_address, resolve_cipher, resolve_port
+from .image import prepare
 from .printer import Printer
 
 APP = "mizink"
@@ -201,6 +203,8 @@ class App(ctk.CTk):
         self._busy = False
         self._cerrando = False
         self._preview_img = None
+        self._foto_actual: Path | None = None
+        self._foto_size: tuple[int, int] | None = None
         self._ultima_carpeta = str(Path.home() / "Pictures")
         self._cola: queue.Queue | None = None
 
@@ -335,7 +339,10 @@ class App(ctk.CTk):
         fila.pack(fill="x", padx=8, pady=(8, 4))
         ctk.CTkLabel(fila, text="Ajuste:").pack(side="left")
         self.menu_fit = ctk.CTkOptionMenu(
-            fila, values=["cover", "contain", "stretch"], width=110
+            fila,
+            values=["cover", "contain", "stretch"],
+            width=110,
+            command=lambda _value: self._actualizar_preview(),
         )
         self.menu_fit.set("cover")
         self.menu_fit.pack(side="left", padx=(6, 18))
@@ -391,7 +398,16 @@ class App(ctk.CTk):
         self.lbl_prev_info = ctk.CTkLabel(
             caja_prev, text="", text_color=COLOR_ATENUADO, anchor="w"
         )
-        self.lbl_prev_info.pack(fill="x", padx=8, pady=(0, 6))
+        self.lbl_prev_info.pack(fill="x", padx=8, pady=(0, 2))
+        ctk.CTkLabel(
+            caja_prev,
+            text="La vista previa muestra el encuadre final 1040×1560. "
+            "«cover» recorta los bordes; «contain» agrega franjas.",
+            text_color=COLOR_ATENUADO,
+            anchor="w",
+            justify="left",
+            wraplength=360,
+        ).pack(fill="x", padx=8, pady=(0, 6))
 
         # Registro
         caja_log, self._log, self._limpiar_log = crear_log(der, self, height=6)
@@ -484,23 +500,49 @@ class App(ctk.CTk):
         self._actualizar_boton()
 
     def _al_seleccionar(self, ruta: Path | None):
+        self._foto_actual = ruta
         if ruta is None:
+            self._foto_size = None
             self.lbl_prev.configure(image=None, text="(sin foto)")
             self.lbl_prev_info.configure(text="")
             self._preview_img = None
             return
         try:
-            with Image.open(ruta) as im:
-                im = ImageOps.exif_transpose(im).convert("RGB")
-                original = im.size
+            with Image.open(ruta) as src:
+                self._foto_size = src.size
+            self._actualizar_preview()
+        except Exception as e:  # noqa: BLE001
+            self.lbl_prev.configure(image=None, text="(no se pudo abrir)")
+            self.lbl_prev_info.configure(text=str(e))
+            self._preview_img = None
+
+    def _actualizar_preview(self):
+        """Show the prepared 1040x1560 frame, so the preview matches the print.
+
+        `prepare()` is the same function `Printer.print_image` uses: `cover`
+        centre-crops, `contain` pads and `stretch` distorts. Without this the
+        preview showed the whole source while `cover` cropped its edges.
+        """
+        ruta = self._foto_actual
+        if ruta is None:
+            return
+        try:
+            ajuste = self.menu_fit.get()
+            jpeg = prepare(str(ruta), fit=ajuste)
+            with Image.open(io.BytesIO(jpeg)) as im:
+                im = im.convert("RGB")
                 im.thumbnail((360, 460), Image.LANCZOS)
                 self._preview_img = ImageTk.PhotoImage(im)
             self.lbl_prev.configure(image=self._preview_img, text="")
-            self.lbl_prev_info.configure(
-                text=f"{ruta.name}  ·  {original[0]}×{original[1]} px"
-            )
+            if self._foto_size:
+                w, h = self._foto_size
+                self.lbl_prev_info.configure(
+                    text=f"{ruta.name}  ·  {w}×{h} px  →  1040×1560 ({ajuste})"
+                )
+            else:
+                self.lbl_prev_info.configure(text=f"{ruta.name}  ·  {ajuste}")
         except Exception as e:  # noqa: BLE001
-            self.lbl_prev.configure(image=None, text="(no se pudo abrir)")
+            self.lbl_prev.configure(image=None, text="(no se pudo preparar)")
             self.lbl_prev_info.configure(text=str(e))
             self._preview_img = None
 

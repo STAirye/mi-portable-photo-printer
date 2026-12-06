@@ -64,6 +64,8 @@ mizink-gui
 ```
 
 - Add/remove photos, preview, `cover` / `contain` / `stretch`, copies.
+- The preview is the **prepared 1040×1560 frame**, not the raw source: `cover` centre-crops
+  (edges can be lost), `contain` pads with white bars (whole image kept).
 - The **“Confirmo que hay papel cargado”** checkbox must be ticked before **Imprimir**.
 - Shows the printer state/battery and a live log; stops on a printer error (`-7103` = no paper).
 - There is **no paper-remaining counter**: the printer only reports an error when a job tries to
