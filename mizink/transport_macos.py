@@ -52,7 +52,10 @@ class _Delegate(NSObject):
 class Connection:
     """An open RFCOMM channel to the printer. Use as a context manager."""
 
-    def __init__(self, address: str, on_data=None, verbose: bool = False):
+    def __init__(self, address: str, on_data=None, verbose: bool = False,
+                 port: str | None = None):
+        # `port` is accepted for parity with the serial transport and ignored here:
+        # macOS opens RFCOMM channel 1 directly by device address.
         # IOBluetooth wants a dash-separated address.
         self.address = address.replace(":", "-").lower()
         self.verbose = verbose

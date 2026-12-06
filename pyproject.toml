@@ -14,9 +14,14 @@ keywords = ["xiaomi", "mijia", "hannto", "zink", "photo printer", "bluetooth", "
 classifiers = [
   "License :: OSI Approved :: MIT License",
   "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
   "Topic :: Printing",
 ]
-dependencies = ["pillow>=9"]
+dependencies = [
+  "pillow>=9",
+  "pyserial>=3.5; sys_platform != 'darwin'",
+]
 
 [project.optional-dependencies]
 macos = ["pyobjc-framework-IOBluetooth>=9"]
