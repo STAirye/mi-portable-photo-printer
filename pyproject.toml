@@ -37,4 +37,7 @@ mizink-gui = "mizink.gui:main"
 Homepage = "https://github.com/fliptheweb/mi-portable-photo-printer"
 
 [tool.setuptools]
-packages = ["mizink"]
+packages = ["mizink", "mizink.licenses"]
+
+[tool.setuptools.package-data]
+"mizink.licenses" = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]

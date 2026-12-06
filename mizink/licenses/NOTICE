@@ -1,0 +1,20 @@
+# Fork notice
+
+This repository is a fork of:
+
+- **fliptheweb/mi-portable-photo-printer** - <https://github.com/fliptheweb/mi-portable-photo-printer>
+- MIT License, Copyright (c) 2026 mizink contributors
+
+The upstream [`LICENSE`](LICENSE) is kept unchanged.
+
+The changes in this fork - Windows/Linux serial transport, optional customtkinter GUI,
+PyInstaller spec, tests and documentation - are Copyright (c) 2026 STAirye (https://github.com/STAirye) and are
+released under the same MIT License.
+
+`mizink` is unofficial and is not affiliated with, endorsed by, or sponsored by Xiaomi or
+Hannto. Xiaomi, Mijia, Hannto and ZINK are trademarks of their respective owners. The printer
+protocol was reverse-engineered by the upstream project; no vendor SDK or vendor source code is
+included here.
+
+Third-party dependencies and their licenses are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

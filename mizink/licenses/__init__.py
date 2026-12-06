@@ -1,0 +1,1 @@
+"""Bundled license/notice texts shipped as package data (see pyproject.toml)."""

@@ -147,10 +147,18 @@ def _battery_display(status: dict) -> str:
     return f"{pct}%" if pct is not None else tr("battery_unknown")
 
 
-def _repo_file(name: str) -> Path:
-    """A license file, from the source tree or from PyInstaller's _MEIPASS."""
-    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-    return base / name
+def _repo_file(name: str):
+    """A license file: from the frozen exe's `_MEIPASS`, or the packaged `mizink.licenses/`.
+
+    The files are bundled as package data so a non-editable `pip install .` can
+    still show them; the PyInstaller spec also drops them at `_MEIPASS` (F-26).
+    """
+    from importlib import resources
+
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass) / name
+    return resources.files("mizink.licenses").joinpath(name)
 
 
 def _config_display() -> str:
