@@ -91,6 +91,9 @@ mizink-gui
 - The queue is **app-side**: the GUI sends one photo at a time and waits for it. **Cancelar cola**
   stops sending the rest after the current photo finishes; that photo still prints because the
   printer already has it. There is no printer-side cancel command.
+- **Acerca de** includes the MIT `LICENSE`, `NOTICE` and third-party notices in-app, links to the
+  fork and upstream GitHub, and shows the config path as `~/.config/mizink/config.json` (no Windows
+  user name).
 
 ### Build a Windows exe
 

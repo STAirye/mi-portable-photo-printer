@@ -17,6 +17,7 @@ import os
 import queue
 import sys
 import threading
+import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog
 
@@ -45,6 +46,9 @@ _CONFIG_PATH = Path(
 _PREFS_PATH = Path(
     os.environ.get("MIZINK_GUI_CONFIG", Path.home() / ".config" / "mizink" / "gui.json")
 )
+GITHUB_FORK = "https://github.com/STAirye/mi-portable-photo-printer"
+GITHUB_UPSTREAM = "https://github.com/fliptheweb/mi-portable-photo-printer"
+_LICENSE_FILES = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")
 _TIPOS_FOTO = [
     ("Imágenes", "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff"),
     ("Todos", "*.*"),
@@ -113,6 +117,19 @@ def crear_log(parent, root, height=7):
 def _battery_pct(status: dict):
     value = status.get("battery_pct")
     return value if value is not None else status.get("battery")
+
+
+def _repo_file(name: str) -> Path:
+    """A license file, from the source tree or from PyInstaller's _MEIPASS."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return base / name
+
+
+def _config_display() -> str:
+    """Do not print the Windows user name from the resolved config path."""
+    if os.environ.get("MIZINK_CONFIG"):
+        return "ruta configurada por MIZINK_CONFIG"
+    return "~/.config/mizink/config.json"
 
 
 class ListaFotos(ctk.CTkFrame):
@@ -547,7 +564,7 @@ class App(ctk.CTk):
         caja.pack(fill="x", pady=(0, 8))
         etiqueta_envolvente(
             caja,
-            f"Archivo: {_CONFIG_PATH}\n"
+            f"Archivo: {_config_display()}\n"
             "El token no se muestra ni se registra. Si falta o es inválido, usá "
             "«Actualizar estado» para ver el error.",
             text_color=COLOR_ATENUADO,
@@ -561,13 +578,65 @@ class App(ctk.CTk):
             command=self._abrir_config,
         ).pack(anchor="w", padx=8, pady=(0, 8))
 
+        caja = caja_titulada(frame, "Proyecto")
+        caja.pack(fill="x", pady=(0, 8))
+        etiqueta_envolvente(
+            caja,
+            "Este fork agrega el transporte Windows/Linux y esta GUI sobre "
+            "fliptheweb/mi-portable-photo-printer (MIT).\n"
+            f"Fork: {GITHUB_FORK}\nUpstream: {GITHUB_UPSTREAM}",
+            text_color=COLOR_ATENUADO,
+        ).pack(fill="x", padx=8, pady=(4, 4))
+        fila = ctk.CTkFrame(caja, fg_color="transparent")
+        fila.pack(fill="x", padx=8, pady=(0, 8))
+        ctk.CTkButton(fila, text="GitHub del fork", command=self._abrir_github).pack(
+            side="left"
+        )
+        ctk.CTkButton(
+            fila,
+            text="Upstream",
+            fg_color="transparent",
+            border_width=1,
+            text_color=COLOR_TEXTO_TRANSPARENTE,
+            command=lambda: webbrowser.open(GITHUB_UPSTREAM),
+        ).pack(side="left", padx=(6, 0))
+
+        caja = caja_titulada(frame, "Licencias")
+        caja.pack(fill="x", pady=(0, 8))
+        etiqueta_envolvente(
+            caja,
+            "mizink y este fork: MIT (Copyright (c) 2026 mizink contributors; "
+            "cambios del fork, Copyright (c) 2026 STAirye).\n"
+            "Dependencias: pyserial BSD-3, Pillow MIT-CMU, customtkinter MIT, "
+            "darkdetect BSD-3, Python PSF, Tcl/Tk BSD-style; PyInstaller "
+            "GPL-2.0+exception (solo build).",
+            text_color=COLOR_ATENUADO,
+        ).pack(fill="x", padx=8, pady=(4, 4))
+        fila = ctk.CTkFrame(caja, fg_color="transparent")
+        fila.pack(fill="x", padx=8, pady=(0, 8))
+        for texto, nombre in (
+            ("LICENSE", "LICENSE"),
+            ("NOTICE", "NOTICE"),
+            ("Terceros", "THIRD_PARTY_NOTICES.md"),
+        ):
+            ctk.CTkButton(
+                fila,
+                text=texto,
+                width=90,
+                fg_color="transparent",
+                border_width=1,
+                text_color=COLOR_TEXTO_TRANSPARENTE,
+                command=lambda nombre=nombre: self._mostrar_licencia(nombre),
+            ).pack(side="left", padx=(0, 4))
+
         caja = caja_titulada(frame, "Papel y errores")
         caja.pack(fill="x", pady=(0, 8))
         etiqueta_envolvente(
             caja,
             "No hay contador de hojas: la impresora solo avisa cuando un trabajo "
-            "intenta alimentar y no encuentra papel (error -7103). El CLI y esta GUI "
-            "cortan el trabajo y muestran el código en vez de esperar al timeout.\n"
+            "intenta alimentar y no encuentra papel (error -7101 en esta unidad; "
+            "-7103/-7105 en la familia Pro). El CLI y esta GUI cortan el trabajo y "
+            "muestran el código en vez de esperar al timeout.\n"
             "Si el pack es nuevo, la primera pasada puede ser la ZINK Smart Sheet "
             "de calibración; la maneja el firmware, no la app.",
             text_color=COLOR_ATENUADO,
@@ -580,6 +649,25 @@ class App(ctk.CTk):
             os.startfile(str(carpeta))  # type: ignore[attr-defined]
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Configuración", str(e))
+
+    def _abrir_github(self):
+        webbrowser.open(GITHUB_FORK)
+
+    def _mostrar_licencia(self, nombre: str):
+        try:
+            texto = _repo_file(nombre).read_text(encoding="utf-8")
+        except OSError as e:  # noqa: BLE001
+            texto = f"No pude leer {nombre}: {e}"
+        win = ctk.CTkToplevel(self)
+        win.title(nombre)
+        win.geometry("760x620")
+        win.transient(self)
+        txt = ctk.CTkTextbox(
+            win, wrap="word", font=ctk.CTkFont(family="Consolas", size=12)
+        )
+        txt.pack(fill="both", expand=True, padx=10, pady=10)
+        txt.insert("1.0", texto)
+        txt.configure(state="disabled")
 
     # -- file list / preview ---------------------------------------------
     def _agregar(self):

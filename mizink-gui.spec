@@ -36,7 +36,12 @@ a = Analysis(
     [_ENTRADA],
     pathex=[_RAIZ],
     binaries=[],
-    datas=_CTK_DATAS,
+    datas=_CTK_DATAS
+    + [
+        ("LICENSE", "."),
+        ("NOTICE", "."),
+        ("THIRD_PARTY_NOTICES.md", "."),
+    ],
     hiddenimports=["PIL._tkinter_finder"],
     hookspath=[],
     hooksconfig={},
