@@ -12,9 +12,13 @@ import time
 import unittest
 from unittest import mock
 
-import serial
+try:
+    import serial
+    from mizink import transport_serial as ts
+except ImportError:  # macOS without the `test` extra (pyserial) (F-10)
+    serial = None
+    ts = None
 
-from mizink import transport_serial as ts
 from mizink.crypto import Cipher
 from mizink.printer import Printer
 from mizink.protocol import (
@@ -22,6 +26,8 @@ from mizink.protocol import (
 )
 
 TEST_TOKEN = "00112233445566778899aabb"
+
+_SKIP = unittest.skipUnless(serial is not None, "requires pyserial (pip install -e .[test])")
 
 
 class FakePort:
@@ -141,6 +147,7 @@ class FloodingSerial(FakeSerial):
         return b"x" * size
 
 
+@_SKIP
 class PortDiscoveryTests(unittest.TestCase):
     def test_matches_mac_in_bth_enum_hwid(self):
         ports = [
@@ -186,6 +193,7 @@ class PortDiscoveryTests(unittest.TestCase):
         self.assertIn("COM4", str(ctx.exception))
 
 
+@_SKIP
 class ConnectionTests(unittest.TestCase):
     def setUp(self):
         FakeSerial.instances.clear()
@@ -274,6 +282,7 @@ class ConnectionTests(unittest.TestCase):
         self.assertLess(elapsed, 0.25)
 
 
+@_SKIP
 class FakePrinterTests(unittest.TestCase):
     def test_status_over_fake_serial(self):
         with mock.patch.object(ts.serial, "Serial", FakePrinterSerial):

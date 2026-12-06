@@ -8,7 +8,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from mizink import transport_serial as ts
 from mizink.cli import _battery_pct, main
 from mizink.printer import PrinterError
 
@@ -67,6 +66,10 @@ class CliErrorPathTests(unittest.TestCase):
         self.assertIn("image not found", str(err))
 
     def test_open_failure_becomes_clean_error(self):
+        try:
+            from mizink import transport_serial as ts
+        except ImportError:  # macOS without pyserial (F-10)
+            self.skipTest("requires pyserial")
         with mock.patch.object(ts.serial, "Serial",
                                side_effect=ts.serial.SerialException("access denied")):
             err = self._exit("status", "--address", "AA:BB:CC:DD:EE:FF",

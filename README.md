@@ -185,6 +185,23 @@ mizink print birthday.jpg
 > `mizink` window) before printing, and use `mizink keepalive --reconnect --interval 10` to hold
 > the link open during a long session.
 
+## Tests
+
+The hardware-free suite (framing, crypto, image, config, CLI and the print lifecycle) needs no
+printer — just the stdlib `unittest` runner:
+
+```bash
+# Windows / Linux
+pip install -e ".[test]"
+# macOS (also needs the pyobjc transport)
+pip install -e ".[macos,test]"
+
+python -m unittest discover -s tests
+```
+
+The serial-transport tests skip automatically when `pyserial` is not installed (for example, on
+macOS without the `test` extra), so the rest of the suite still runs.
+
 ## Library
 
 ```python

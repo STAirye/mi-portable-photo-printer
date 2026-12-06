@@ -10,7 +10,11 @@ import json
 import unittest
 from unittest import mock
 
-from mizink import transport_serial as ts
+try:
+    from mizink import transport_serial as ts
+except ImportError:  # macOS without the `test` extra (pyserial) (F-10)
+    ts = None
+
 from mizink.crypto import Cipher
 from mizink.printer import Printer, PrinterError
 from mizink.protocol import (
@@ -96,6 +100,7 @@ class ScriptedPrinterSerial:
             raise AssertionError(f"unexpected method {method!r}")
 
 
+@unittest.skipUnless(ts is not None, "requires pyserial (pip install -e .[test])")
 class WireLifecycleTests(unittest.TestCase):
     def setUp(self):
         ScriptedPrinterSerial.instances.clear()
