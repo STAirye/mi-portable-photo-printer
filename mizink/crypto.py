@@ -32,20 +32,30 @@ class Cipher:
     RC4 is a symmetric stream cipher, so `crypt` both encrypts and decrypts.
     """
 
-    def __init__(self, keystream: bytes):
+    def __init__(self, keystream: bytes, key: bytes | None = None):
         if len(keystream) < 928:
             raise ValueError("keystream must cover at least 928 bytes (one full file chunk)")
         self._ks = keystream
+        self._key = key  # None for a recovered keystream: it cannot be extended
 
     @classmethod
     def from_token(cls, token: str | bytes, span: int = 1024) -> "Cipher":
         """Build from the printer's miio token (24 hex chars / 12 bytes)."""
         key = bytes.fromhex(token) if isinstance(token, str) else bytes(token)
-        return cls(rc4_keystream(key, span))
+        return cls(rc4_keystream(key, span), key=key)
 
     @classmethod
     def from_keystream(cls, keystream: bytes) -> "Cipher":
         return cls(keystream)
 
     def crypt(self, data: bytes) -> bytes:
+        n = len(data)
+        if n > len(self._ks):
+            if self._key is None:
+                raise ValueError(
+                    f"frame body of {n} bytes exceeds the {len(self._ks)}-byte keystream"
+                )
+            # A token cipher can regenerate a longer keystream on demand; the first
+            # len(self._ks) bytes are unchanged because the KSA restarts per frame.
+            self._ks = rc4_keystream(self._key, n)
         return bytes(b ^ self._ks[i] for i, b in enumerate(data))
