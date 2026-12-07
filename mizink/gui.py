@@ -29,13 +29,10 @@ from . import i18n
 from .config import resolve_address, resolve_cipher, resolve_port
 from .i18n import tr
 from .image import prepare
-from .printer import Printer, PrinterError
-from .queue_math import (
-    fotos_pendientes,
-    hojas_consumidas,
-    hojas_necesarias,
-    recortar_impresas,
-)
+from .paper_ledger import PaperLedger
+from .print_queue import PrintQueue
+from .printer_service import PrinterService
+from .queue_math import fotos_pendientes, recortar_impresas
 
 APP = "mizink"
 
@@ -311,12 +308,11 @@ class App(ctk.CTk):
         self._foto_size: tuple[int, int] | None = None
         self._ultima_carpeta = str(Path.home() / "Pictures")
         self._cola: queue.Queue | None = None
-        self.paper_total = self._pref_int(prefs.get("paper_total"))
-        self.paper_remaining = self._pref_int(prefs.get("paper_remaining"))
-        self._paper_pending = False
-        self._paper_pending_sheets = 1
+        self._ledger = PaperLedger.from_prefs(prefs)
+        self._service = PrinterService()
+        self._queue: PrintQueue | None = None
+        self._printing = False
         self._banner_visible = False
-        self._cancelar: threading.Event | None = None
 
         # Page/status/log state lives outside the widgets so a language change
         # can rebuild the pages without losing the queue, the counter or the log.
@@ -329,7 +325,6 @@ class App(ctk.CTk):
         self._estado_color = COLOR_ATENUADO
         self._restaurar_pendiente: dict | None = None
         self._reconstruir_pendiente = False
-        self._impresas = 0
         self._total_cola = 0
 
         # Keepalive: one daemon thread for the app's lifetime, driven by events.
@@ -345,9 +340,8 @@ class App(ctk.CTk):
         self._ka_texto = self._ka_render()
         self._ka_color = COLOR_ATENUADO
         self._ka_poll_activo = False
-        # Serializes COM ownership between the keepalive worker and a
-        # print/status operation, so they never open the port at the same time.
-        self._puerto_lock = threading.Lock()
+        # PrinterService owns the COM lease; this flag remembers whether the
+        # current status/print took it so it can be handed back.
         self._puerto_bloqueado = False
 
         self.protocol("WM_DELETE_WINDOW", self._al_cerrar)
@@ -364,6 +358,19 @@ class App(ctk.CTk):
         # One status query at startup. A printer that is off is the usual reason
         # a first contact goes unanswered, so the timeout reminds the user.
         self.after(700, self._consultar_estado_inicial)
+
+    # -- derived state ---------------------------------------------------
+    @property
+    def paper_total(self) -> int:
+        return self._ledger.total
+
+    @property
+    def paper_remaining(self) -> int:
+        return self._ledger.remaining
+
+    @property
+    def _impresas(self) -> int:
+        return self._queue.index if self._queue is not None else 0
 
     # -- shell -----------------------------------------------------------
     def _construir_sidebar(self):
@@ -492,11 +499,10 @@ class App(ctk.CTk):
         )
         self.menu_copias.set(str(datos.get("copias") or "1"))
         self.var_papel.set(bool(datos.get("papel_confirmado")))
-        self._impresas = self._pref_int(datos.get("impresas"))
         self.lista.restaurar(datos.get("fotos") or [], datos.get("sel"))
         self.barra.set(float(datos.get("progreso") or 0.0))
         self._actualizar_boton()
-        if self._cancelar is not None:
+        if self._printing:
             # A language change mid-print must keep Cancelar usable; a status
             # query (also _busy) has nothing to cancel.
             self.btn_cancelar.configure(state="normal")
@@ -930,20 +936,20 @@ class App(ctk.CTk):
             return
         self._ultima_carpeta = str(Path(rutas[0]).parent)
         added = self.lista.agregar(rutas)
-        self._impresas = 0  # a changed list is a new queue
+        self._queue = None  # a changed list is a new queue
         self._log(tr("photos_added", n=added))
         self._actualizar_boton()
         self._actualizar_banner_papel()
 
     def _quitar(self):
         self.lista.quitar()
-        self._impresas = 0
+        self._queue = None
         self._actualizar_boton()
         self._actualizar_banner_papel()
 
     def _vaciar(self):
         self.lista.vaciar()
-        self._impresas = 0
+        self._queue = None
         self._actualizar_boton()
         self._actualizar_banner_papel()
 
@@ -981,8 +987,7 @@ class App(ctk.CTk):
             datos = self._cargar_prefs()
             if hasattr(self, "menu_fit"):
                 datos["fit"] = self.menu_fit.get()
-            datos["paper_total"] = self.paper_total
-            datos["paper_remaining"] = self.paper_remaining
+            datos.update(self._ledger.to_prefs())
             datos["language"] = i18n.get_language()
             _PREFS_PATH.parent.mkdir(parents=True, exist_ok=True)
             _PREFS_PATH.write_text(
@@ -991,22 +996,14 @@ class App(ctk.CTk):
         except OSError:
             pass  # preferencia, nunca bloquea una impresión
 
-    @staticmethod
-    def _pref_int(value) -> int:
-        try:
-            return max(0, int(value))
-        except (TypeError, ValueError):
-            return 0
-
     def _pintar_papel(self):
-        if self.paper_total <= 0:
+        led = self._ledger
+        if not led.enabled:
             texto = tr("paper_off")
             color = COLOR_ATENUADO
         else:
-            texto = tr(
-                "paper_left", restantes=self.paper_remaining, total=self.paper_total
-            )
-            color = COLOR_AVISO if self.paper_remaining <= 2 else COLOR_ATENUADO
+            texto = tr("paper_left", restantes=led.remaining, total=led.total)
+            color = COLOR_AVISO if led.low else COLOR_ATENUADO
         self.lbl_papel.configure(text=texto, text_color=color)
 
     def _nuevo_sobre(self):
@@ -1014,21 +1011,19 @@ class App(ctk.CTk):
             tr("new_pack_title"),
             tr("new_pack_question"),
             parent=self,
-            initialvalue=self.paper_total or 10,
+            initialvalue=self._ledger.total or 10,
             minvalue=1,
             maxvalue=50,
         )
         if not total:
             return
-        restantes = total
-        if self._paper_pending and messagebox.askyesno(
-            tr("pending_job_title"),
-            tr("pending_job_question", n=self._paper_pending_sheets),
-        ):
-            restantes = max(0, total - self._paper_pending_sheets)
-        self._paper_pending = False
-        self.paper_total = total
-        self.paper_remaining = restantes
+        reconocer = False
+        if self._ledger.pending:
+            reconocer = messagebox.askyesno(
+                tr("pending_job_title"),
+                tr("pending_job_question", n=self._ledger.pending_sheets),
+            )
+        self._ledger.new_pack(total, acknowledge_pending=reconocer)
         self._guardar_prefs()
         self._pintar_papel()
         self._actualizar_banner_papel()
@@ -1044,9 +1039,7 @@ class App(ctk.CTk):
         )
         if restantes is None:
             return
-        self.paper_remaining = restantes
-        self.paper_total = max(self.paper_total, restantes)
-        self._paper_pending = False
+        self._ledger.adjust(restantes)
         self._guardar_prefs()
         self._pintar_papel()
         self._actualizar_banner_papel()
@@ -1069,36 +1062,35 @@ class App(ctk.CTk):
             return
         copias = self._copias()
         pendientes = fotos_pendientes(len(self.lista.fotos), self._impresas)
-        necesarias = hojas_necesarias(pendientes, copias)
-        if self.paper_total <= 0 or pendientes <= 0:
+        aviso = self._ledger.warning(pendientes, copias)
+        if aviso is None:
             mostrar = False
         else:
-            mostrar = necesarias > self.paper_remaining
-            if mostrar:
-                if self.paper_remaining <= 0:
-                    self.lbl_banner.configure(text=tr("banner_no_paper"))
-                    self.btn_banner.configure(
-                        text=tr("btn_new_pack"), width=110, command=self._nuevo_sobre
+            mostrar = True
+            if aviso.kind == self._ledger.NO_PAPER:
+                self.lbl_banner.configure(text=tr("banner_no_paper"))
+                self.btn_banner.configure(
+                    text=tr("btn_new_pack"), width=110, command=self._nuevo_sobre
+                )
+            else:
+                detalle = (
+                    tr("banner_detail", fotos=aviso.photos, copias=aviso.copies)
+                    if aviso.copies > 1
+                    else ""
+                )
+                self.lbl_banner.configure(
+                    text=tr(
+                        "banner_need",
+                        necesarias=aviso.needed,
+                        detalle=detalle,
+                        restantes=aviso.remaining,
                     )
-                else:
-                    detalle = (
-                        tr("banner_detail", fotos=pendientes, copias=copias)
-                        if copias > 1
-                        else ""
-                    )
-                    self.lbl_banner.configure(
-                        text=tr(
-                            "banner_need",
-                            necesarias=necesarias,
-                            detalle=detalle,
-                            restantes=self.paper_remaining,
-                        )
-                    )
-                    self.btn_banner.configure(
-                        text=tr("btn_adjust"),
-                        width=90,
-                        command=self._ajustar_fotos_sobrantes,
-                    )
+                )
+                self.btn_banner.configure(
+                    text=tr("btn_adjust"),
+                    width=90,
+                    command=self._ajustar_fotos_sobrantes,
+                )
         if mostrar and not self._banner_visible:
             self.banner_fotos.pack(
                 fill="x", pady=(0, 8), before=getattr(self, "_cuerpo", None)
@@ -1111,14 +1103,14 @@ class App(ctk.CTk):
     def _ajustar_fotos_sobrantes(self):
         copias = self._copias()
         pendientes = fotos_pendientes(len(self.lista.fotos), self._impresas)
-        max_fotos = self.paper_remaining // copias
+        max_fotos = self._ledger.trim_limit(copias)
         if max_fotos < 1:
             messagebox.showwarning(
                 tr("adjust_photos_title"),
                 tr(
                     "adjust_photos_none_fit",
                     copias=copias,
-                    restantes=self.paper_remaining,
+                    restantes=self._ledger.remaining,
                 ),
             )
             return
@@ -1129,7 +1121,7 @@ class App(ctk.CTk):
         mensaje = tr(
             "adjust_photos_confirm",
             sobrantes=sobrantes,
-            restantes=self.paper_remaining,
+            restantes=self._ledger.remaining,
             copias=copias,
         )
         if not messagebox.askyesno(tr("adjust_photos_title"), mensaje):
@@ -1241,12 +1233,11 @@ class App(ctk.CTk):
             if not self._ka_activo or self._ka_cfg is None or self._ka_pausa.is_set():
                 time.sleep(0.2)
                 continue
-            if not self._puerto_lock.acquire(timeout=0.5):
+            if not self._service.acquire(timeout=0.5):
                 time.sleep(0.2)
                 continue
-            address, cipher, port = self._ka_cfg
             try:
-                with Printer(address, cipher, port=port) as p:
+                with self._service.connect(self._ka_cfg) as p:
                     self._ka_cola.put(("conectado", None))
                     while (
                         not self._cerrando
@@ -1256,17 +1247,22 @@ class App(ctk.CTk):
                         # Short timeouts: a bad link must not block a print
                         # that is waiting for this port. Re-check the pause
                         # between the two RPCs so a print starts quickly.
-                        p.rpc("retime", [], timeout=3.0)
-                        if self._cerrando or self._ka_pausa.is_set():
+                        status = self._service.keepalive_tick(
+                            p,
+                            timeout=3.0,
+                            should_continue=lambda: not (
+                                self._cerrando or self._ka_pausa.is_set()
+                            ),
+                        )
+                        if status is None:
                             break
-                        status = p.status(timeout=3.0)
                         self._ka_cola.put(("estado", status))
                         self._esperar_ka(KA_INTERVALO)
             except Exception as e:  # noqa: BLE001
                 self._ka_cola.put(("error", e))
                 self._esperar_ka(5.0)
             finally:
-                self._puerto_lock.release()
+                self._service.release()
 
     def _esperar_ka(self, segundos: float):
         """Poll for stop/pause/close, waking within ~0.2 s."""
@@ -1335,7 +1331,7 @@ class App(ctk.CTk):
         if self._ka_activo:
             self._ka_pausa.set()
             self._set_estado_dinamico(lambda: tr("ka_pausing"), COLOR_ATENUADO)
-        if self._puerto_lock.acquire(blocking=False):
+        if self._service.acquire(timeout=0):
             # Fast path: the keepalive worker is not connected.
             self._puerto_bloqueado = True
             continuar()
@@ -1348,7 +1344,7 @@ class App(ctk.CTk):
                 return
             # The worker holds the lock while it owns the COM port; get it
             # before opening a second connection.
-            if self._puerto_lock.acquire(blocking=False):
+            if self._service.acquire(timeout=0):
                 self._puerto_bloqueado = True
                 continuar()
                 return
@@ -1359,7 +1355,7 @@ class App(ctk.CTk):
                 )
                 self._ka_pausa.clear()
                 self._busy = False
-                self._cancelar = None
+                self._printing = False
                 self.btn_cancelar.configure(state="disabled")
                 self.btn_estado.configure(state="normal")
                 self._actualizar_boton()
@@ -1377,10 +1373,7 @@ class App(ctk.CTk):
             self._ka_pausa.clear()
         if self._puerto_bloqueado:
             self._puerto_bloqueado = False
-            try:
-                self._puerto_lock.release()
-            except RuntimeError:
-                pass
+            self._service.release()
 
     # -- printer operations ----------------------------------------------
     def _resolver(self, silencioso: bool = False):
@@ -1427,15 +1420,13 @@ class App(ctk.CTk):
         cfg = self._resolver(silencioso=automatico)
         if cfg is None:
             return
-        address, cipher, port = cfg
         self._busy = True
         self._actualizar_boton()
         self.btn_estado.configure(state="disabled")
         timeout = STARTUP_TIMEOUT if automatico else 15.0
 
         def trabajo():
-            with Printer(address, cipher, port=port) as p:
-                return p.status(timeout=timeout)
+            return self._service.status(cfg, timeout=timeout, lease=False)
 
         def listo(status, err):
             self._busy = False
@@ -1509,87 +1500,29 @@ class App(ctk.CTk):
         cfg = self._resolver()
         if cfg is None:
             return
-        address, cipher, port = cfg
         fotos = [str(p) for p in self.lista.fotos]
         ajuste = self.menu_fit.get()
         copias = int(self.menu_copias.get())
 
         self._busy = True
-        self._cancelar = threading.Event()
+        self._printing = True
+        self._queue = PrintQueue(fotos, copias, ajuste)
         self._actualizar_boton()
         self.btn_cancelar.configure(state="normal")
         self.btn_estado.configure(state="disabled")
         self.barra.set(0)
         self._log("")
         self._log(tr("print_start", n=len(fotos), ajuste=ajuste, copias=copias))
-        self._total_cola = len(fotos)
-        self._impresas = 0
+        self._total_cola = self._queue.total
         self._actualizar_banner_papel()
         self._cola = queue.Queue()
-        self._pausar_keepalive(
-            lambda: self._lanzar_impresion(
-                address, cipher, port, fotos, ajuste, copias
-            )
-        )
+        self._pausar_keepalive(lambda: self._lanzar_impresion(cfg))
 
-    def _lanzar_impresion(self, address, cipher, port, fotos, ajuste, copias):
+    def _lanzar_impresion(self, cfg):
         self._set_estado_dinamico(lambda: tr("connecting"), COLOR_ATENUADO)
 
         def trabajo():
-            jobs = []
-            cancelado = False
-            try:
-                with Printer(address, cipher, port=port) as p:
-                    self._cola.put(("estado", p.status()))
-                    for i, foto in enumerate(fotos, 1):
-                        if self._cancelar is not None and self._cancelar.is_set():
-                            cancelado = True
-                            break
-                        self._cola.put(
-                            ("log", f"[{i}/{len(fotos)}] {Path(foto).name}")
-                        )
-                        outcome = p.print_image(
-                            foto,
-                            copies=copias,
-                            fit=ajuste,
-                            # A 2x3 ZINK print takes ~50 s; 120 s bounds how long
-                            # a stuck poll can keep the COM port open.
-                            timeout=120.0,
-                            on_progress=lambda a, b: self._cola.put(
-                                ("prog", (a, b))
-                            ),
-                            on_status=lambda s: self._cola.put(("evento", s)),
-                        )
-                        if outcome.timed_out:
-                            raise PrinterError(
-                                f"print job {outcome.job_id} did not report finished "
-                                f"within 120s (last state: "
-                                f"{outcome.job_state or 'unknown'})"
-                            )
-                        jobs.append(outcome.job_id)
-                        # One photo (with its copies) finished: decrement now,
-                        # while the rest of the queue keeps printing, instead
-                        # of waiting for the whole queue. Count the sheets the
-                        # printer reports, not the requested copies (F-08).
-                        sheets = hojas_consumidas(outcome.prt_copies, copias)
-                        self._cola.put(("hecho", (i, len(fotos), sheets)))
-                        if self._cancelar is not None and self._cancelar.is_set():
-                            cancelado = True
-                            break
-                # Announce the end only after the connection is closed, so the
-                # keepalive cannot reopen the port while it is still held.
-                if cancelado:
-                    self._cola.put(("cancelado", jobs))
-                else:
-                    self._cola.put(("fin", jobs))
-            except Exception as e:  # noqa: BLE001
-                # Carry the sheets the failed job likely consumed, so a no-paper
-                # error can offer the right correction (F-08).
-                outcome = getattr(e, "outcome", None)
-                sheets = hojas_consumidas(
-                    outcome.prt_copies if outcome is not None else None, copias
-                )
-                self._cola.put(("err", (e, sheets)))
+            self._queue.run(self._service, cfg, self._cola.put)
 
         threading.Thread(target=trabajo, daemon=True).start()
         self._poll_impresion()
@@ -1614,9 +1547,8 @@ class App(ctk.CTk):
                     self._evento(carga)
                 elif tipo == "hecho":
                     indice, total, sheets = carga
-                    # Update the queue position *before* the counter, so the
-                    # banner judges the photos that are still pending.
-                    self._impresas = max(self._impresas, indice)
+                    # The queue advanced before this event, so the counter and
+                    # the banner already judge the photos that are still pending.
                     self._descontar_papel(sheets)
                     self._log(
                         tr(
@@ -1649,11 +1581,11 @@ class App(ctk.CTk):
         if error:
             self._log(f"  {self._texto_estado(status)}")
 
-    def _descontar_papel(self, copias: int) -> None:
-        """Consume `copias` sheets from the optional counter, right away."""
-        if self.paper_total <= 0:
+    def _descontar_papel(self, sheets: int) -> None:
+        """Consume sheets from the optional counter, right away."""
+        if not self._ledger.enabled:
             return
-        self.paper_remaining = max(0, self.paper_remaining - copias)
+        self._ledger.consume(sheets)
         self._guardar_prefs()
         self._pintar_papel()
         self._actualizar_banner_papel()
@@ -1668,23 +1600,23 @@ class App(ctk.CTk):
         if n <= 0:
             return
         self.lista.quitar_primeras(n)
-        self._impresas = 0
+        self._queue = None
         self._log(tr("trimmed_printed", n=n))
         self._actualizar_boton()
         self._actualizar_banner_papel()
 
     def _cancelar_cola(self):
         """Stop sending the rest of the queue after the current photo finishes."""
-        if not self._busy or self._cancelar is None:
+        if not self._printing or self._queue is None:
             return
-        self._cancelar.set()
+        self._queue.cancel()
         self.btn_cancelar.configure(state="disabled")
         self._set_estado_dinamico(lambda: tr("cancel_after_current"), COLOR_AVISO)
         self._log(tr("cancel_requested"))
 
     def _cola_cancelada(self, jobs):
         self._busy = False
-        self._cancelar = None
+        self._printing = False
         self.btn_cancelar.configure(state="disabled")
         self.btn_estado.configure(state="normal")
         self._pintar_papel()
@@ -1702,7 +1634,7 @@ class App(ctk.CTk):
 
     def _fin_impresion(self, jobs):
         self._busy = False
-        self._cancelar = None
+        self._printing = False
         self.btn_cancelar.configure(state="disabled")
         self._pintar_papel()
         self._actualizar_banner_papel()
@@ -1728,12 +1660,11 @@ class App(ctk.CTk):
     def _error_impresion(self, carga):
         err, sheets = carga
         self._busy = False
-        self._cancelar = None
+        self._printing = False
         self.btn_cancelar.configure(state="disabled")
         texto = str(err)
         if any(code in texto for code in ("-7101", "-7103", "-7105")):
-            self._paper_pending = True
-            self._paper_pending_sheets = sheets
+            self._ledger.mark_pending(sheets)
             self._log(tr("no_paper_log"))
         self._actualizar_boton()
         self.btn_estado.configure(state="normal")
@@ -1760,8 +1691,8 @@ class App(ctk.CTk):
 
     def _al_cerrar(self):
         # Only a running print (not a status query) can leave work half done, so
-        # ask only when `_cancelar` is set (it is None during a status query).
-        if self._cancelar is not None and not messagebox.askyesno(
+        # ask only when `_printing` is set (a status query only sets _busy).
+        if self._printing and not messagebox.askyesno(
             tr("closing_title"),
             tr("closing_question"),
             icon="warning",
