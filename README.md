@@ -15,6 +15,20 @@ Windows or Linux - no Mi Home app, no phone.
 > customtkinter GUI and a PyInstaller build. See [NOTICE](NOTICE) and
 > [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## New additions
+
+Beyond the obvious Windows support, this fork adds what upstream does not: a **Linux** path over
+the same serial backend (`/dev/rfcomm0`, with `--port` / `MIZINK_PORT` / `"port"` overrides); an
+optional **bilingual Spanish/English GUI** with a prepared-frame preview, an app-side queue with
+cancel, a manual paper counter and non-blocking over-queue warning, a keepalive toggle and in-app
+licenses, packaged as a one-file PyInstaller exe; **firmware-aware handling** that stops on
+`-7101` (no paper) and `-8002` (printer not ready) with a human hint instead of waiting out the
+180 s timeout, and shows the real `battery_pct` rather than the battery status code; **hardened
+plumbing** (frame checksums enforced, oversized/desynced frames rejected, a malformed config
+reported instead of silently ignored, COM discovery retried, CLI errors on one clean line); and a
+**hardware-free test suite** that drives the serial transport against a fake printer, including
+the ES/EN catalogue checks.
+
 ## Why
 
 The printer only pairs with the Mi Home phone app over Bluetooth - no Wi-Fi, no AirPrint. `mizink`
