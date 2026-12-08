@@ -123,12 +123,33 @@ class StateTests(unittest.TestCase):
         exc.outcome = PrintOutcome(job_id=1, prt_copies=0)
         self.assertEqual(PrintQueue.failure_sheets(exc, 3), 0)
 
+    def test_printed_total_from_an_outcome(self):
+        self.assertIsNone(PrintQueue.printed_total(None))
+        self.assertIsNone(PrintQueue.printed_total(object()))
+        self.assertIsNone(PrintQueue.printed_total(PrintOutcome(job_id=1)))
+        self.assertIsNone(PrintQueue.printed_total(
+            PrintOutcome(job_id=1, telemetry={"finished_total": 5})))
+        self.assertIsNone(PrintQueue.printed_total(
+            PrintOutcome(job_id=1, telemetry=["not", "a", "dict"])))
+        self.assertEqual(PrintQueue.printed_total(
+            PrintOutcome(job_id=1, telemetry={"printed_total": 42})), 42)
+        self.assertEqual(PrintQueue.printed_total(
+            PrintOutcome(job_id=1, telemetry={"printed_total": 0})), 0)
+
+    def test_failure_printed_total(self):
+        exc = PrinterError("boom")
+        self.assertIsNone(PrintQueue.failure_printed_total(exc))
+        exc.outcome = PrintOutcome(job_id=1, telemetry={"printed_total": 9})
+        self.assertEqual(PrintQueue.failure_printed_total(exc), 9)
+
 
 class RunTests(unittest.TestCase):
     def test_success_events_and_calls(self):
         outcomes = [
-            PrintOutcome(job_id=11, finished=True, prt_copies=2),
-            PrintOutcome(job_id=12, finished=True, prt_copies=1),
+            PrintOutcome(job_id=11, finished=True, prt_copies=2,
+                         telemetry={"printed_total": 50}),
+            PrintOutcome(job_id=12, finished=True, prt_copies=1,
+                         telemetry={"printed_total": 52}),
         ]
         service = FakeService(outcomes)
         q = PrintQueue(["a.jpg", "b.jpg"], copies=2, fit="stretch")
@@ -147,8 +168,8 @@ class RunTests(unittest.TestCase):
         self.assertEqual(events[1], ("log", "[1/2] a.jpg"))
         self.assertEqual(events[2], ("prog", (1, 2)))
         self.assertEqual(events[3], ("evento", {"category": "processing"}))
-        self.assertEqual(events[4], ("hecho", (1, 2, 2)))
-        self.assertEqual(events[8], ("hecho", (2, 2, 1)))
+        self.assertEqual(events[4], ("hecho", (1, 2, 2, 50)))
+        self.assertEqual(events[8], ("hecho", (2, 2, 1, 52)))
         self.assertEqual(q.index, 2)
         self.assertEqual(q.sheets_used, 3)
         self.assertEqual(service.connected, [("AA", "cipher", "COM3")])
@@ -216,19 +237,28 @@ class RunTests(unittest.TestCase):
         q = PrintQueue(["a.jpg", "b.jpg"], copies=2)
         events = run(q, service)
         self.assertEqual(events[-1][0], "err")
-        err, sheets = events[-1][1]
+        err, sheets, printed_total = events[-1][1]
         self.assertIs(err, exc)
         self.assertEqual(sheets, 2)
+        self.assertIsNone(printed_total)
         self.assertEqual(q.index, 0)
         self.assertTrue(service.printer.closed)
 
     def test_error_with_partial_outcome_uses_measured_sheets(self):
         exc = PrinterError("printer error -7101")
-        exc.outcome = PrintOutcome(job_id=1, prt_copies=1)
+        exc.outcome = PrintOutcome(
+            job_id=1, prt_copies=1, telemetry={"printed_total": 77})
         service = FakeService(exc=exc)
         q = PrintQueue(["a.jpg"], copies=3)
         events = run(q, service)
-        self.assertEqual(events[-1], ("err", (exc, 1)))
+        self.assertEqual(events[-1], ("err", (exc, 1, 77)))
+
+    def test_error_outcome_without_telemetry(self):
+        exc = PrinterError("printer error -7101")
+        exc.outcome = PrintOutcome(job_id=1, prt_copies=2)
+        service = FakeService(exc=exc)
+        events = run(PrintQueue(["a.jpg"], copies=3), service)
+        self.assertEqual(events[-1], ("err", (exc, 2, None)))
 
     def test_status_failure_is_reported(self):
         class Broken(FakeService):

@@ -40,6 +40,8 @@ class FakePrinter:
         self.rpc_calls = []
         self.outcome = PrintOutcome(job_id=7, finished=True, prt_copies=1)
         self.status_result = {"category": "idle", "error": 0}
+        self.telemetry = {"printed_total": 12, "finished_total": 10}
+        self.telemetry_calls = 0
 
     def __enter__(self):
         self.entered += 1
@@ -51,6 +53,10 @@ class FakePrinter:
     def status(self, timeout=15.0):
         self.status_calls.append(timeout)
         return self.status_result
+
+    def poll_telemetry(self):
+        self.telemetry_calls += 1
+        return dict(self.telemetry)
 
     def rpc(self, method, params, timeout=15.0, expect_reply=True):
         self.rpc_calls.append((method, params, timeout))
@@ -173,6 +179,60 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(factory.created[0].status_calls, [2.0])
 
 
+class StatusTelemetryTests(unittest.TestCase):
+    def test_status_with_telemetry_default_timeout(self):
+        factory = Factory()
+        service = PrinterService(factory)
+        service.status_with_telemetry(CFG)
+        self.assertEqual(factory.created[0].status_calls, [15.0])
+
+    def test_status_with_telemetry_leases_and_drains(self):
+        lock = TrackingLock()
+        factory = Factory()
+        service = PrinterService(factory, lock=lock)
+        status, telemetry = service.status_with_telemetry(CFG, timeout=4.0)
+        self.assertEqual(status, {"category": "idle", "error": 0})
+        self.assertEqual(telemetry, {"printed_total": 12, "finished_total": 10})
+        printer = factory.created[0]
+        self.assertEqual(printer.status_calls, [4.0])
+        self.assertEqual(printer.telemetry_calls, 1)
+        self.assertEqual(printer.closed, 1)
+        self.assertEqual(len(lock.acquires), 1)
+        self.assertFalse(lock.locked())
+
+    def test_status_with_telemetry_without_lease(self):
+        lock = TrackingLock()
+        factory = Factory()
+        service = PrinterService(factory, lock=lock)
+        status, telemetry = service.status_with_telemetry(
+            CFG, timeout=2.0, lease=False)
+        self.assertEqual(status["category"], "idle")
+        self.assertEqual(telemetry["printed_total"], 12)
+        self.assertEqual(lock.acquires, [])
+        self.assertEqual(factory.created[0].telemetry_calls, 1)
+
+    def test_telemetry_drain_failure_keeps_the_status(self):
+        factory = Factory()
+        service = PrinterService(factory)
+        original = factory.created
+
+        def make_broken(address, cipher, verbose=False, port=None):
+            printer = FakePrinter(address, cipher, verbose=verbose, port=port)
+            original.append(printer)
+
+            def boom():
+                raise OSError("link lost")
+
+            printer.poll_telemetry = boom
+            return printer
+
+        service._printer_factory = make_broken
+        status, telemetry = service.status_with_telemetry(CFG)
+        self.assertEqual(status, {"category": "idle", "error": 0})
+        self.assertEqual(telemetry, {})
+        self.assertEqual(factory.created[-1].closed, 1)
+
+
 class PrintOneTests(unittest.TestCase):
     def test_print_one_forwards_and_returns(self):
         printer = FakePrinter(*CFG)
@@ -201,7 +261,8 @@ class PrintOneTests(unittest.TestCase):
     def test_timeout_raises_and_never_looks_printed(self):
         printer = FakePrinter(*CFG)
         printer.outcome = PrintOutcome(
-            job_id=42, timed_out=True, job_state="processing"
+            job_id=42, timed_out=True, job_state="processing",
+            telemetry={"printed_total": 77},
         )
         service = PrinterService()
         with self.assertRaises(PrinterError) as ctx:
@@ -211,6 +272,7 @@ class PrintOneTests(unittest.TestCase):
         self.assertIn("120s", text)
         self.assertIn("processing", text)
         self.assertFalse(printer.outcome.completed)
+        self.assertEqual(ctx.exception.outcome.telemetry["printed_total"], 77)
 
     def test_timeout_unknown_state(self):
         printer = FakePrinter(*CFG)

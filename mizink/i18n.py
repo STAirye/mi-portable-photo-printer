@@ -152,11 +152,6 @@ _CATALOG: dict[str, dict[str, str]] = {
         "filter_all": "Todos",
         "new_pack_title": "Nuevo sobre",
         "new_pack_question": "¿Cuántas hojas trae el sobre?",
-        "pending_job_title": "Trabajo pendiente",
-        "pending_job_question": (
-            "El trabajo que quedó cortado puede salir solo al recargar papel.\n"
-            "¿Descontar {n} hoja(s)?"
-        ),
         "adjust_paper_title": "Ajustar papel",
         "adjust_paper_question": "¿Cuántas hojas quedan en la bandeja?",
         "adjust_photos_title": "Ajustar fotos",
@@ -362,11 +357,6 @@ _CATALOG: dict[str, dict[str, str]] = {
         "filter_all": "All files",
         "new_pack_title": "New pack",
         "new_pack_question": "How many sheets does the pack have?",
-        "pending_job_title": "Pending job",
-        "pending_job_question": (
-            "The cut-off job may resume by itself when paper is reloaded.\n"
-            "Deduct {n} sheet(s)?"
-        ),
         "adjust_paper_title": "Adjust paper",
         "adjust_paper_question": "How many sheets are left in the tray?",
         "adjust_photos_title": "Adjust photos",

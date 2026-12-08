@@ -40,8 +40,9 @@ def hojas_consumidas(prt_copies, copias: int) -> int:
 
     Trust the printer's own `prt_copies` when it reported one (0 means none were
     printed); otherwise fall back to the requested `copias` as the upper bound.
-    This drives both the per-photo counter decrement and the "pending job"
-    correction after a no-paper error (F-08).
+    This drives the per-photo counter fallback and the partial-job accounting
+    after a no-paper error (F-08); the lifetime counter corrects it when it
+    arrives (audit 4.3).
     """
     if prt_copies is not None:
         return max(0, int(prt_copies))

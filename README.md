@@ -115,13 +115,16 @@ mizink-gui
   Bluetooth link) instead of showing a raw timeout.
 - When the counter reaches 0, the banner asks for a **new pack** (“Nuevo sobre…”), not to trim the
   photo list to zero.
-- **Optional manual paper counter:** “Nuevo sobre…” asks how many sheets the pack has and shows
+- **Paper counter:** “Nuevo sobre…” asks how many sheets the pack has and shows
   “Quedan N usos en bandeja”; “Ajustar…” corrects it. It is saved in
   `~/.config/mizink/gui.json` and **decremented after each photo of the queue finishes** (with its
   copies), so the number moves while the queue is still printing.
-- The printer itself does **not** report remaining sheets, only a no-paper error. A paused job
-  resumes automatically when paper is reloaded, possibly outside the GUI: adjust the counter
-  afterwards (“Ajustar…” or the pending-sheet question in “Nuevo sobre…”).
+- The printer does **not** report remaining sheets, but it does report a lifetime print counter
+  (`event.big_data.total.printed`). The GUI anchors the current pack to that counter and reconciles
+  after every job, so a sheet printed while the GUI was disconnected — a paused job that resumed
+  automatically when paper was reloaded, or a CLI print between runs — is counted without guessing.
+  If no counter reading arrives, it falls back to the printer's `prt_copies` and then to the
+  requested copies; “Ajustar…” re-anchors the counter after a manual correction.
 - If the photos **still queued** (times copies) need more sheets than the counter has, a
   **non-blocking amber banner** appears at the top: “Faltan N hojas por imprimir y quedan M.
   ¿Quieres ajustar las fotos cargadas?”, with an **Ajustar** button that removes the last photos

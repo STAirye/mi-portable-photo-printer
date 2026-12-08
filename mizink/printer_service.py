@@ -66,6 +66,30 @@ class PrinterService:
         with self.lease():
             return query()
 
+    def status_with_telemetry(self, cfg, timeout: float = 15.0, lease: bool = True):
+        """mixed_status plus any unsolicited counters that arrived meanwhile.
+
+        Returns `(status, telemetry)`; telemetry may be empty. This is the
+        "reconcile on the next status" hook from audit 4.3: a big_data event
+        left over from a job can be drained here and fed to the paper ledger.
+        """
+
+        def query():
+            with self.connect(cfg) as printer:
+                status = printer.status(timeout=timeout)
+                try:
+                    telemetry = printer.poll_telemetry()
+                except OSError:
+                    # The status already arrived; a link drop while draining
+                    # the optional counters must not fail the query.
+                    telemetry = {}
+                return status, telemetry
+
+        if not lease:
+            return query()
+        with self.lease():
+            return query()
+
     def print_one(self, printer, source, copies: int = 1, fit: str = "cover",
                   on_progress=None, on_status=None,
                   timeout: float = 120.0) -> PrintOutcome:
@@ -79,10 +103,14 @@ class PrinterService:
             on_status=on_status,
         )
         if outcome.timed_out:
-            raise PrinterError(
+            error = PrinterError(
                 f"print job {outcome.job_id} did not report finished within "
                 f"{timeout:.0f}s (last state: {outcome.job_state or 'unknown'})"
             )
+            # Carry the partial outcome so the caller can still reconcile the
+            # lifetime counter (audit 4.3) without treating the job as printed.
+            error.outcome = outcome
+            raise error
         return outcome
 
     def keepalive_tick(self, printer, timeout: float = 3.0, should_continue=None):

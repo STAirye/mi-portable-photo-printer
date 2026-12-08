@@ -73,6 +73,19 @@ class PrintQueue:
             outcome.prt_copies if outcome is not None else None, copies
         )
 
+    @staticmethod
+    def printed_total(outcome) -> int | None:
+        """The lifetime counter carried by an outcome, when the printer sent it."""
+        telemetry = getattr(outcome, "telemetry", None)
+        if not isinstance(telemetry, dict):
+            return None
+        return telemetry.get("printed_total")
+
+    @classmethod
+    def failure_printed_total(cls, exc) -> int | None:
+        """The lifetime counter carried by a failed job, when available."""
+        return cls.printed_total(getattr(exc, "outcome", None))
+
     # -- worker ----------------------------------------------------------
     def run(self, service, cfg, emit) -> None:
         """Print the queue through service, reporting on emit.
@@ -104,8 +117,10 @@ class PrintQueue:
                     jobs.append(outcome.job_id)
                     sheets = self.record(outcome)
                     # One photo (with its copies) finished: report it now,
-                    # while the rest of the queue keeps printing.
-                    emit(("hecho", (i, self.total, sheets)))
+                    # while the rest of the queue keeps printing. The lifetime
+                    # counter, when present, lets the GUI account exactly.
+                    emit(("hecho", (i, self.total, sheets,
+                                    self.printed_total(outcome))))
                     if self.cancelled:
                         break
             if self.cancelled:
@@ -113,4 +128,5 @@ class PrintQueue:
             else:
                 emit(("fin", jobs))
         except Exception as e:  # noqa: BLE001 - the GUI reports any failure
-            emit(("err", (e, self.failure_sheets(e, self.copies))))
+            emit(("err", (e, self.failure_sheets(e, self.copies),
+                          self.failure_printed_total(e))))

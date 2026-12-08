@@ -1017,13 +1017,7 @@ class App(ctk.CTk):
         )
         if not total:
             return
-        reconocer = False
-        if self._ledger.pending:
-            reconocer = messagebox.askyesno(
-                tr("pending_job_title"),
-                tr("pending_job_question", n=self._ledger.pending_sheets),
-            )
-        self._ledger.new_pack(total, acknowledge_pending=reconocer)
+        self._ledger.new_pack(total)
         self._guardar_prefs()
         self._pintar_papel()
         self._actualizar_banner_papel()
@@ -1426,9 +1420,11 @@ class App(ctk.CTk):
         timeout = STARTUP_TIMEOUT if automatico else 15.0
 
         def trabajo():
-            return self._service.status(cfg, timeout=timeout, lease=False)
+            return self._service.status_with_telemetry(
+                cfg, timeout=timeout, lease=False
+            )
 
-        def listo(status, err):
+        def listo(resultado, err):
             self._busy = False
             self._actualizar_boton()
             self.btn_estado.configure(state="normal")
@@ -1439,8 +1435,10 @@ class App(ctk.CTk):
                 else:
                     self._error_estado(err)
                 return
+            status, telemetry = resultado
             self._pintar_estado(status)
             self._log(tr("status_prefix", estado=self._texto_estado(status)))
+            self._observar_papel(telemetry)
 
         def lanzar():
             self._set_estado_dinamico(lambda: tr("status_checking"), COLOR_ATENUADO)
@@ -1546,10 +1544,10 @@ class App(ctk.CTk):
                 elif tipo == "evento":
                     self._evento(carga)
                 elif tipo == "hecho":
-                    indice, total, sheets = carga
+                    indice, total, sheets, printed_total = carga
                     # The queue advanced before this event, so the counter and
                     # the banner already judge the photos that are still pending.
-                    self._descontar_papel(sheets)
+                    self._descontar_papel(sheets, printed_total)
                     self._log(
                         tr(
                             "printed_row",
@@ -1581,11 +1579,28 @@ class App(ctk.CTk):
         if error:
             self._log(f"  {self._texto_estado(status)}")
 
-    def _descontar_papel(self, sheets: int) -> None:
-        """Consume sheets from the optional counter, right away."""
+    def _observar_papel(self, telemetry) -> None:
+        """Reconcile the counter with the printer's lifetime reading, if any."""
+        if not self._ledger.enabled or not isinstance(telemetry, dict):
+            return
+        if self._ledger.observe(telemetry.get("printed_total")) is None:
+            return
+        self._guardar_prefs()
+        self._pintar_papel()
+        self._actualizar_banner_papel()
+
+    def _descontar_papel(self, sheets: int, printed_total=None) -> None:
+        """Account one job: provisional sheets, then the lifetime counter.
+
+        The provisional count keeps the display right if the unsolicited
+        big_data event is missed; `observe` replaces it with the exact value
+        when the printer sent one (audit 4.3).
+        """
         if not self._ledger.enabled:
             return
         self._ledger.consume(sheets)
+        if printed_total is not None:
+            self._ledger.observe(printed_total)
         self._guardar_prefs()
         self._pintar_papel()
         self._actualizar_banner_papel()
@@ -1658,14 +1673,18 @@ class App(ctk.CTk):
             self._log(tr("done_cleared"))
 
     def _error_impresion(self, carga):
-        err, sheets = carga
+        err, sheets, printed_total = carga
         self._busy = False
         self._printing = False
         self.btn_cancelar.configure(state="disabled")
         texto = str(err)
         if any(code in texto for code in ("-7101", "-7103", "-7105")):
-            self._ledger.mark_pending(sheets)
+            # The job may have consumed some sheets before pausing; account
+            # them now, then let the lifetime counter correct any residue.
+            self._descontar_papel(sheets, printed_total)
             self._log(tr("no_paper_log"))
+        else:
+            self._observar_papel({"printed_total": printed_total})
         self._actualizar_boton()
         self.btn_estado.configure(state="normal")
         self._reanudar_keepalive()

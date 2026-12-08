@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import image as _image
 from .crypto import Cipher
@@ -110,6 +110,7 @@ class PrintOutcome:
     prt_copies: int | None = None      # last job_info.prt_copies
     print_time: int | None = None      # last job_info.print_time
     error: int | None = None           # last mixed_status.error seen while waiting
+    telemetry: dict = field(default_factory=dict)  # last event.big_data counters
 
     @property
     def completed(self) -> bool:
@@ -222,6 +223,29 @@ class Printer:
                 pass
         return decoded
 
+    def _ingest_event(self, ev) -> None:
+        """Update last_telemetry from one unsolicited event, if it is big_data."""
+        if isinstance(ev, dict) and ev.get("method") == "event.big_data":
+            self.last_telemetry = self._parse_telemetry(ev.get("params", {}))
+
+    def poll_telemetry(self) -> dict:
+        """Drain unsolicited events and return the latest usage counters.
+
+        `event.big_data` is sent when a job finishes. It can arrive just after
+        `job_info` already says "finished", so the print loop polls once more
+        before returning; a status query drains it too (audit 4.3).
+        """
+        for ev in self.events():
+            self._ingest_event(ev)
+        return dict(self.last_telemetry)
+
+    def _poll_telemetry_best_effort(self) -> dict:
+        """poll_telemetry, but never turn a finished print into a link error."""
+        try:
+            return self.poll_telemetry()
+        except OSError:
+            return dict(self.last_telemetry)
+
     # -- commands --------------------------------------------------------
     def status(self, timeout: float = 15.0) -> dict:
         return _rpc_result(self.rpc("mixed_status", [], timeout=timeout),
@@ -247,7 +271,11 @@ class Printer:
     @staticmethod
     def _parse_telemetry(params: dict) -> dict:
         """Flatten a printer `event.big_data` payload into usage counters."""
-        total = params.get("total", {}) if isinstance(params, dict) else {}
+        if not isinstance(params, dict):
+            params = {}
+        total = params.get("total", {})
+        if not isinstance(total, dict):
+            total = {}
         return {
             "printed_total": total.get("printed"),
             "finished_total": total.get("finished"),
@@ -338,8 +366,7 @@ class Printer:
         while time.monotonic() < end:
             self.conn.pump(1.5)
             for ev in self.events():
-                if ev.get("method") == "event.big_data":
-                    self.last_telemetry = self._parse_telemetry(ev.get("params", {}))
+                self._ingest_event(ev)
                 if on_status:
                     on_status({"event": ev})
             info = self.job_info(job_id)
@@ -355,9 +382,10 @@ class Printer:
             try:
                 _check_status(st)
             except PrinterError as e:
-                # Carry how far the job got (prt_copies) so the caller can account
-                # for the sheets a multi-copy job already consumed before it errored
-                # on paper (F-08).
+                # Carry how far the job got (prt_copies) and the lifetime
+                # counter, so the caller can account for the sheets a multi-copy
+                # job already consumed before it errored on paper (F-08/4.3).
+                outcome.telemetry = self._poll_telemetry_best_effort()
                 if getattr(e, "outcome", None) is None:
                     e.outcome = outcome
                 raise
@@ -372,5 +400,6 @@ class Printer:
             if cat == "idle" and seen_printing:
                 outcome.idle_after_processing = True
                 break
+        outcome.telemetry = self._poll_telemetry_best_effort()
         outcome.timed_out = not outcome.completed
         return outcome
